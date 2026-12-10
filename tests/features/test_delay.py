@@ -15,7 +15,7 @@ from collections import deque
 
 import pytest
 
-from pioemu import State
+from pioemu import ShiftRegister, State
 
 from ..support import emulate_single_instruction
 
@@ -38,6 +38,10 @@ from ..support import emulate_single_instruction
         pytest.param(0x9F80, State(), 32, id="pull noblock [31]"),
         pytest.param(0x9FA0, State(transmit_fifo=deque([1])), 32, id="pull block [31]"),
         pytest.param(0x9FA0, State(transmit_fifo=deque()), 1, id="pull block [31] when fifo empty"),
+        pytest.param(0x9FE0, State(output_shift_register=ShiftRegister(0, 31)), 32, id="pull ifempty block [31] when osr not empty"),
+        pytest.param(0x9FE0, State(output_shift_register=ShiftRegister(0, 32)), 1, id="pull ifempty block [31] when osr empty and fifo empty"),
+        pytest.param(0x9F60, State(input_shift_register=ShiftRegister(0, 31)), 32, id="push iffull block [31] when isr not full"),
+        pytest.param(0x9F60, State(input_shift_register=ShiftRegister(0, 32), receive_fifo=deque([1, 2, 3, 4])), 1, id="push iffull block [31] when isr full and fifo full"),
         pytest.param(0xE102, State(), 2, id="set pins, 2 [1]"),
         pytest.param(0xE03F, State(), 1, id="set x, 31"),
         pytest.param(0xFF40, State(), 32, id="set y, 0 [31]"),
