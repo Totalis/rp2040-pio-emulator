@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed delay cycles being skipped when `PULL IFEMPTY` or `PUSH IFFULL` has nothing to do.
 - Updated dependencies used for development.
 
 ### Removed

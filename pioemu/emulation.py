@@ -22,7 +22,6 @@ from .instruction import (
     Emulation,
     InInstruction,
     Instruction,
-    JmpInstruction,
     OutInstruction,
     ProgramCounterAdvance,
 )
@@ -237,9 +236,7 @@ def emulate(
                 emulation, condition_met, wrap_target, wrap_top, current_state
             )
 
-            current_state = _apply_delay_value(
-                instruction, condition_met, delay_value, current_state
-            )
+            current_state = _apply_delay_value(delay_value, current_state)
 
         current_state = replace(current_state, clock=current_state.clock + 1)
 
@@ -296,16 +293,8 @@ def _advance_program_counter(
             return state
 
 
-def _apply_delay_value(
-    instruction: Optional[Instruction],
-    condition_met: bool,
-    delay_value: int,
-    state: State,
-) -> State:
-    if isinstance(instruction, JmpInstruction) or condition_met:
-        return replace(state, clock=state.clock + delay_value)
-
-    return state
+def _apply_delay_value(delay_value: int, state: State) -> State:
+    return replace(state, clock=state.clock + delay_value)
 
 
 def _apply_side_effects(
