@@ -35,6 +35,23 @@ from ..support import instruction_param
             expected_program_counter=0,  # Should stall when threshold reached
         ),
 
+        # Test PIO stalls when instruction would reach auto-push threshold with full FIFO
+        instruction_param(
+            "in pins, 8 (reaching threshold with full FIFO)",
+            0x4008,
+            State(pin_values=0x0000_00FF, receive_fifo=deque([1, 2, 3, 4]), input_shift_register=ShiftRegister(0xFFFF_FF00, 24)),
+            State(pin_values=0x0000_00FF, receive_fifo=deque([1, 2, 3, 4]), input_shift_register=ShiftRegister(0xFFFF_FF00, 24)),
+            expected_program_counter=0,
+        ),
+
+        # Test PIO does not stall before auto-push threshold is reached
+        instruction_param(
+            "in pins, 8 (below threshold with full FIFO)",
+            0x4008,
+            State(pin_values=0x0000_00FF, receive_fifo=deque([1, 2, 3, 4]), input_shift_register=ShiftRegister(0, 16)),
+            State(pin_values=0x0000_00FF, receive_fifo=deque([1, 2, 3, 4]), input_shift_register=ShiftRegister(0xFF00_0000, 24)),
+        ),
+
         instruction_param(
             "in null, 32",
             0x4060,
@@ -62,3 +79,22 @@ def test_auto_push(opcode: int, initial_state: State, expected_state: State):
     )
 
     assert new_state == expected_state
+
+
+def test_auto_push_resumes_when_space_becomes_available():
+    generator = emulate(
+        [0x4028],  # in x, 8
+        initial_state=State(x_register=5, receive_fifo=deque([1, 2, 3, 4])),
+        stop_when=clock_cycles_reached(3),
+        auto_push=True,
+        push_threshold=8,
+        shift_isr_right=False,
+    )
+
+    next(generator)
+    _, stalled_state = next(generator)
+    stalled_state.receive_fifo.popleft()
+    _, resumed_state = next(generator)
+
+    assert resumed_state.receive_fifo == deque([2, 3, 4, 5])
+    assert resumed_state.input_shift_register == ShiftRegister(0, 0)

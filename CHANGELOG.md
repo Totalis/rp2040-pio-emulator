@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed corruption of data by auto-push when the RX FIFO is full - `IN` now stalls upon reaching the push threshold.
 - Updated dependencies used for development.
 
 ### Removed
