@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed program wrapping when `wrap_top` is zero - it was treated as if it had not been specified.
 - Updated dependencies used for development.
 
 ### Removed
