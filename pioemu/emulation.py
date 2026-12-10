@@ -187,21 +187,10 @@ def emulate(
 
         condition_met = emulation.condition(current_state)
         if condition_met:
-            # Stall the state machine if it attempts to automatically push the contents of the ISR
-            # into a full FIFO. Please refer to the Autopush Details section (3.5.4.1) within the
-            # RP2040 Datasheet for more details.
-            if (
-                isinstance(instruction, InInstruction)
-                and auto_push
-                and current_state.input_shift_register.counter >= push_threshold
-                and len(current_state.receive_fifo) >= 4
-            ):
-                new_state = None
-
             # Stall the state machine if it attempts to fill an empty OSR and execute 'OUT' within
             # the same clock cycle. Please refer to the Autopull Details section (3.4.5.2) within
             # the RP2040 Datasheet for more details.
-            elif (
+            if (
                 isinstance(instruction, OutInstruction)
                 and auto_pull
                 and current_state.output_shift_register.counter >= pull_threshold
@@ -209,6 +198,19 @@ def emulate(
                 new_state = None
             else:
                 new_state = emulation.emulate(current_state)
+
+            # Stall the state machine if it attempts to automatically push the contents of the ISR
+            # into a full FIFO. The shift is discarded because the same instruction gets executed
+            # again on the next clock cycle. Please refer to the Autopush Details section (3.5.4.1)
+            # within the RP2040 Datasheet for more details.
+            if (
+                new_state is not None
+                and isinstance(instruction, InInstruction)
+                and auto_push
+                and new_state.input_shift_register.counter >= push_threshold
+                and len(new_state.receive_fifo) >= 4
+            ):
+                new_state = None
 
             if new_state is not None:
                 current_state = new_state

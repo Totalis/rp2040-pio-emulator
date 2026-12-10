@@ -8,6 +8,7 @@
 ### Changed
 - Fixed program wrapping when `wrap_top` is zero - it was treated as if it had not been specified.
 - Fixed delay cycles being skipped when `PULL IFEMPTY` or `PUSH IFFULL` has nothing to do.
+- Fixed corruption of data by auto-push when the RX FIFO is full - `IN` now stalls upon reaching the push threshold.
 - Updated dependencies used for development.
 
 ### Removed
