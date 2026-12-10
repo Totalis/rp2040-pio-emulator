@@ -41,3 +41,33 @@ def test_wrapping():
     ]
 
     assert x_register_series == [0, 1, 2, 1]
+
+
+def test_programs_wrap_after_last_instruction_by_default():
+    opcodes = [0xE020 + i for i in range(3)]
+
+    x_register_series = [
+        state.x_register
+        for _, state in emulate(
+            opcodes,
+            stop_when=lambda _, state: state.clock == 4,
+        )
+    ]
+
+    assert x_register_series == [0, 1, 2, 0]
+
+
+def test_wrapping_after_first_instruction():
+    opcodes = [0xE020 + i for i in range(3)]
+
+    program_counter_series = [
+        state.program_counter
+        for _, state in emulate(
+            opcodes,
+            wrap_target=0,
+            wrap_top=0,
+            stop_when=lambda _, state: state.clock == 3,
+        )
+    ]
+
+    assert program_counter_series == [0, 0, 0]
