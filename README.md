@@ -56,7 +56,7 @@ IN          | :heavy_check_mark:                |
 OUT         | :heavy_check_mark: :construction: | EXEC destination not implemented
 PUSH        | :heavy_check_mark:                | 
 PULL        | :heavy_check_mark:                | 
-MOV         | :heavy_check_mark: :construction: | Some variants and operations not implemented
+MOV         | :heavy_check_mark: :construction: | STATUS source and EXEC destination not implemented
 IRQ         | :heavy_multiplication_x:          |
 SET         | :heavy_check_mark:                |
 

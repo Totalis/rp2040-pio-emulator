@@ -206,6 +206,37 @@ instructions_to_test = [
         State(y_register=0x1_0000_0000),
         State(y_register=0x1_0000_0000, output_shift_register=ShiftRegister(0xFFFF_FFFF, 0)),
     ),
+    instruction_param(
+        "mov x :: y",
+        0xA032,
+        State(y_register=0x0000_0001),
+        State(y_register=0x0000_0001, x_register=0x8000_0000),
+    ),
+    instruction_param(
+        "mov osr :: osr",
+        0xA0F7,
+        State(output_shift_register=ShiftRegister(0xDEAD_BEEF, 16)),
+        State(output_shift_register=ShiftRegister(0xF77D_B57B, 0)),
+    ),
+    instruction_param(
+        "mov isr :: pins",
+        0xA0D0,
+        State(pin_values=0x0000_00FF),
+        State(pin_values=0x0000_00FF, input_shift_register=ShiftRegister(0xFF00_0000, 0)),
+    ),
+    instruction_param(
+        "mov pins :: x",
+        0xA011,
+        State(x_register=0xF000_0000),
+        State(x_register=0xF000_0000, pin_values=0x0000_000F),
+    ),
+    instruction_param(
+        "mov pc :: x",
+        0xA0B1,
+        State(x_register=0xA000_0000),
+        State(x_register=0xA000_0000),
+        expected_program_counter=5,
+    ),
 ]
 # fmt: on
 

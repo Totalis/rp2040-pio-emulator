@@ -13,6 +13,12 @@
 # limitations under the License.
 
 
+def reverse_bits_32(value):
+    """Reverses the order of the least significant 32 bits of a value."""
+
+    return int(f"{value & 0xFFFF_FFFF:032b}"[::-1], 2)
+
+
 def update_bits_32(value, new_value, bit_position=0, bit_count=32):
     """Updates an existing value with up to 32 bits from another value."""
 
