@@ -13,7 +13,7 @@
 # limitations under the License.
 import pytest
 
-from pioemu.bit_operations import update_bits_32
+from pioemu.bit_operations import reverse_bits_32, update_bits_32
 
 
 @pytest.mark.parametrize(
@@ -35,3 +35,18 @@ def test_update_bits_32(
         update_bits_32(existing_value, new_value, bit_position, bit_count)
         == expected_value
     )
+
+
+@pytest.mark.parametrize(
+    "value, expected_value",
+    [
+        pytest.param(0x0000_0000, 0x0000_0000),
+        pytest.param(0xFFFF_FFFF, 0xFFFF_FFFF),
+        pytest.param(0x0000_0001, 0x8000_0000),
+        pytest.param(0x8000_0000, 0x0000_0001),
+        pytest.param(0xDEAD_BEEF, 0xF77D_B57B),
+        pytest.param(0x1_0000_0000, 0x0000_0000),
+    ],
+)
+def test_reverse_bits_32(value, expected_value):
+    assert reverse_bits_32(value) == expected_value
