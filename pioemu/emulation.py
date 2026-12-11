@@ -71,9 +71,11 @@ def emulate(
     auto_push : bool, optional
         Automatically transfer the Input Shift Register (ISR) into its associated FIFO when True.
     pull_threshold : int, optional
-        Number of bits shifted into Input Shift Register (ISR) before auto-push will take place.
+        Number of bits shifted out of Output Shift Register (OSR) before it is considered empty by
+        auto-pull, JMP !OSRE and PULL IFEMPTY.
     push_threshold : int, optional
-        Number of bits shifted out of Output Shift Register (OSR) before auto-pull will take place.
+        Number of bits shifted into Input Shift Register (ISR) before it is considered full by
+        auto-push and PUSH IFFULL.
     shift_isr_right : bool, optional
         Shift the Input Shift Reigster (ISR) to the right when True and to the left when False.
     shift_osr_right : bool, optional
@@ -150,6 +152,8 @@ def emulate(
         set_base,
         set_count,
         jmp_pin,
+        pull_threshold,
+        push_threshold,
     )
 
     if wrap_top is None:

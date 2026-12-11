@@ -11,6 +11,7 @@
 - Fixed corruption of data by auto-push when the RX FIFO is full - `IN` now stalls upon reaching the push threshold.
 - Fixed auto-pull only refilling the OSR during `OUT` instructions - it now gets refilled on any clock cycle.
 - Fixed `PULL` discarding the contents of a full OSR when auto-pull is enabled - it now does nothing.
+- Fixed `JMP !OSRE`, `PULL IFEMPTY` and `PUSH IFFULL` ignoring the pull and push thresholds.
 - Updated dependencies used for development.
 
 ### Removed

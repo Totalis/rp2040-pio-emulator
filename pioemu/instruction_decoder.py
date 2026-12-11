@@ -84,6 +84,8 @@ class InstructionDecoder:
         set_base: int,
         set_count: int,
         jmp_pin: int,
+        pull_threshold: int,
+        push_threshold: int,
     ):
         """
         Parameters
@@ -102,6 +104,10 @@ class InstructionDecoder:
             Number of consecutive pins to write for SET instructions.
         jmp_pin : int
             Pin that determines the branch taken by JMP PIN instructions.
+        pull_threshold : int
+            Number of bits shifted out of the Output Shift Register before it is considered empty.
+        push_threshold : int
+            Number of bits shifted into the Input Shift Register before it is considered full.
         """
 
         self.shift_isr_method = shift_isr_method
@@ -110,6 +116,9 @@ class InstructionDecoder:
         self.out_count = out_count
         self.set_base = set_base
         self.set_count = set_count
+
+        self.osr_empty_condition = partial(output_shift_register_empty, pull_threshold)
+        self.isr_full_condition = partial(input_shift_register_full, push_threshold)
 
         self.decoding_functions: List[Callable[[int], Optional[Emulation]]] = [
             lambda _: None,
@@ -130,7 +139,7 @@ class InstructionDecoder:
             y_register_not_equal_to_zero,
             x_register_not_equal_to_y_register,
             partial(gpio_high, jmp_pin),
-            negate(output_shift_register_empty),
+            negate(self.osr_empty_condition),
         ]
 
         self.in_sources: List[Callable[[State], int] | None] = [
@@ -340,9 +349,8 @@ class InstructionDecoder:
             ProgramCounterAdvance.ALWAYS,
         )
 
-    @staticmethod
-    def _decode_pull(instruction: PullInstruction) -> Emulation:
-        condition = output_shift_register_empty if instruction.if_empty else always
+    def _decode_pull(self, instruction: PullInstruction) -> Emulation:
+        condition = self.osr_empty_condition if instruction.if_empty else always
 
         return Emulation(
             condition,
@@ -351,9 +359,8 @@ class InstructionDecoder:
             instruction,
         )
 
-    @staticmethod
-    def _decode_push(instruction: PushInstruction) -> Emulation:
-        condition = input_shift_register_full if instruction.if_full else always
+    def _decode_push(self, instruction: PushInstruction) -> Emulation:
+        condition = self.isr_full_condition if instruction.if_full else always
 
         return Emulation(
             condition,
