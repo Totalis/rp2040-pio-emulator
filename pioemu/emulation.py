@@ -24,6 +24,7 @@ from .instruction import (
     Instruction,
     OutInstruction,
     ProgramCounterAdvance,
+    PullInstruction,
 )
 from .instruction_decoder import InstructionDecoder
 from .shift_register import ShiftRegister
@@ -196,6 +197,15 @@ def emulate(
                 and current_state.output_shift_register.counter >= pull_threshold
             ):
                 new_state = None
+
+            # Do nothing if it attempts to execute 'PULL' when the OSR is already full. Please refer
+            # to the Autopull Details section (3.5.4.2) in the RP2040 Datasheet for more details.
+            elif (
+                isinstance(instruction, PullInstruction)
+                and auto_pull
+                and current_state.output_shift_register.counter == 0
+            ):
+                new_state = current_state
             else:
                 new_state = emulation.emulate(current_state)
 
@@ -319,29 +329,31 @@ def _apply_side_effects(
         new_receive_fifo.append(state.input_shift_register.contents)
         new_input_shift_register = ShiftRegister(0, 0)
 
-        return replace(
+        state = replace(
             state,
             receive_fifo=new_receive_fifo,
             input_shift_register=new_input_shift_register,
         )
-    elif (
-        isinstance(instruction, OutInstruction)
-        and auto_pull
+    elif (opcode & 0xE0E0) == 0x0040:
+        state = replace(state, x_register=(state.x_register - 1) & 0xFFFF_FFFF)
+    elif (opcode & 0xE0E0) == 0x0080:
+        state = replace(state, y_register=(state.y_register - 1) & 0xFFFF_FFFF)
+
+    # Refill the OSR irrespective of which instruction was executed. Please refer to the Autopull
+    # Details section (3.5.4.2) within the RP2040 Datasheet for more details.
+    if (
+        auto_pull
         and state.output_shift_register.counter >= pull_threshold
         and state.transmit_fifo
     ):
         new_transmit_fifo = state.transmit_fifo.copy()
         new_output_shift_register = ShiftRegister(new_transmit_fifo.popleft(), 0)
 
-        return replace(
+        state = replace(
             state,
             transmit_fifo=new_transmit_fifo,
             output_shift_register=new_output_shift_register,
         )
-    elif (opcode & 0xE0E0) == 0x0040:
-        return replace(state, x_register=(state.x_register - 1) & 0xFFFF_FFFF)
-    elif (opcode & 0xE0E0) == 0x0080:
-        return replace(state, y_register=(state.y_register - 1) & 0xFFFF_FFFF)
 
     return state
 

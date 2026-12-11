@@ -9,6 +9,8 @@
 - Fixed program wrapping when `wrap_top` is zero - it was treated as if it had not been specified.
 - Fixed delay cycles being skipped when `PULL IFEMPTY` or `PUSH IFFULL` has nothing to do.
 - Fixed corruption of data by auto-push when the RX FIFO is full - `IN` now stalls upon reaching the push threshold.
+- Fixed auto-pull only refilling the OSR during `OUT` instructions - it now gets refilled on any clock cycle.
+- Fixed `PULL` discarding the contents of a full OSR when auto-pull is enabled - it now does nothing.
 - Updated dependencies used for development.
 
 ### Removed
