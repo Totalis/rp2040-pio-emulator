@@ -70,10 +70,12 @@ def read_from_pin_directions(state: State) -> int:
     return state.pin_directions
 
 
-def read_from_pins(state: State) -> int:
-    """Reads the contents of the pin values register."""
+def read_from_pins(pin_base: int, state: State) -> int:
+    """Reads the pin values, starting from the given pin and wrapping after GPIO 31."""
 
-    return state.pin_values
+    pin_values = state.pin_values & 0xFFFF_FFFF
+
+    return (pin_values >> pin_base | pin_values << (32 - pin_base)) & 0xFFFF_FFFF
 
 
 def read_from_x(state: State) -> int:

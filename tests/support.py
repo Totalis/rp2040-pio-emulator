@@ -49,6 +49,7 @@ def emulate_single_instruction(
     out_count: int = 32,
     set_base: int = 0,
     set_count: int = 5,
+    in_base: int = 0,
 ) -> Tuple[State, State]:
     if advance_program_counter:
         opcodes = [opcode, Opcodes.nop()]
@@ -64,6 +65,7 @@ def emulate_single_instruction(
         out_count=out_count,
         set_base=set_base,
         set_count=set_count,
+        in_base=in_base,
     )
 
     return next(instruction_generator)

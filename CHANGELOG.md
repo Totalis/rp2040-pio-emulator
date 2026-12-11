@@ -4,6 +4,7 @@
 
 ### Added
 - Python 3.15 to the CI build matrix.
+- Pin mapping support for IN, MOV and WAIT instructions through `in_base`.
 
 ### Changed
 - Fixed program wrapping when `wrap_top` is zero - it was treated as if it had not been specified.

@@ -43,6 +43,7 @@ def emulate(
     push_threshold: int = 32,
     shift_isr_right: bool = True,
     shift_osr_right: bool = True,
+    in_base: int = 0,
     out_base: int = 0,
     out_count: int = 32,
     set_base: int = 0,
@@ -80,6 +81,8 @@ def emulate(
         Shift the Input Shift Reigster (ISR) to the right when True and to the left when False.
     shift_osr_right : bool, optional
         Shift the Output Shift Reigster (OSR) to the right when True and to the left when False.
+    in_base : int, optional
+        First pin to use for IN, MOV (from PINS) and WAIT PIN instructions.
     out_base : int, optional
         First pin to use for OUT instructions.
     out_count : int, optional
@@ -117,6 +120,9 @@ def emulate(
             "emulate() invalid value for keyword argument: 'push_threshold'"
         )
 
+    if in_base < 0 or in_base > 31:
+        raise ValueError("emulate() invalid value for keyword argument: 'in_base'")
+
     if out_base < 0 or out_base > 31:
         raise ValueError("emulate() invalid value for keyword argument: 'out_base'")
 
@@ -147,6 +153,7 @@ def emulate(
     old_instruction_decoder = InstructionDecoder(
         shift_isr_method,
         shift_osr_method,
+        in_base,
         out_base,
         out_count,
         set_base,

@@ -80,6 +80,7 @@ class InstructionDecoder:
         self,
         shift_isr_method: Callable[[ShiftRegister, int], Tuple[ShiftRegister, int]],
         shift_osr_method: Callable[[ShiftRegister, int], Tuple[ShiftRegister, int]],
+        in_base: int,
         out_base: int,
         out_count: int,
         set_base: int,
@@ -95,6 +96,8 @@ class InstructionDecoder:
             Method to use to shift the contents of the Input Shift Register.
         osr_shift_method : Callable[[ShiftRegister, int], Tuple[ShiftRegister, int]]
             Method to use to shift the contents of the Output Shift Register.
+        in_base : int
+            First pin to use for IN, MOV (from PINS) and WAIT PIN instructions.
         out_base : int
             First pin to use for OUT instructions.
         out_count : int
@@ -113,6 +116,7 @@ class InstructionDecoder:
 
         self.shift_isr_method = shift_isr_method
         self.shift_osr_method = shift_osr_method
+        self.in_base = in_base
         self.out_base = out_base
         self.out_count = out_count
         self.set_base = set_base
@@ -144,7 +148,7 @@ class InstructionDecoder:
         ]
 
         self.in_sources: List[Callable[[State], int] | None] = [
-            read_from_pins,
+            partial(read_from_pins, in_base),
             read_from_x,
             read_from_y,
             supplies_value(0),
@@ -155,7 +159,7 @@ class InstructionDecoder:
         ]
 
         self.mov_sources: List[Callable[[State], int] | None] = [
-            read_from_pins,
+            partial(read_from_pins, in_base),
             read_from_x,
             read_from_y,
             supplies_value(0),
@@ -372,12 +376,16 @@ class InstructionDecoder:
             instruction,
         )
 
-    @staticmethod
-    def _decode_wait(instruction: WaitInstruction) -> Emulation:
-        if instruction.polarity:
-            condition = partial(gpio_high, instruction.index)
+    def _decode_wait(self, instruction: WaitInstruction) -> Emulation:
+        if instruction.source == 1:  # Pin, relative to the input pin mapping
+            pin_number = (instruction.index + self.in_base) % 32
         else:
-            condition = partial(gpio_low, instruction.index)
+            pin_number = instruction.index
+
+        if instruction.polarity:
+            condition = partial(gpio_high, pin_number)
+        else:
+            condition = partial(gpio_low, pin_number)
 
         return Emulation(
             always,
