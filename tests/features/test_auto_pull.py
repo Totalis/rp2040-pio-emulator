@@ -51,6 +51,83 @@ from ..support import instruction_param
             State(pin_values=0xFFFF_FFFF, transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(0xFF, 24)),
             State(pin_values=0x0000_00FF, transmit_fifo=deque(), output_shift_register=ShiftRegister(0xAAAA_AAAA, 0)),
         ),
+
+        # Test OSR refills during instructions other than OUT when FIFO is not empty
+        instruction_param(
+            "nop",
+            0xA042,
+            State(transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(0, 32)),
+            State(transmit_fifo=deque(), output_shift_register=ShiftRegister(0xAAAA_AAAA, 0)),
+        ),
+
+        instruction_param(
+            "jmp x--, 1",
+            0x0041,
+            State(x_register=2, transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(0, 32)),
+            State(x_register=1, transmit_fifo=deque(), output_shift_register=ShiftRegister(0xAAAA_AAAA, 0)),
+        ),
+
+        instruction_param(
+            "wait 1 gpio 0 (stalled)",
+            0x2080,
+            State(transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(0, 32)),
+            State(transmit_fifo=deque(), output_shift_register=ShiftRegister(0xAAAA_AAAA, 0)),
+            expected_program_counter=0,
+        ),
+
+        # Test OSR does not refill before auto-pull threshold reached
+        instruction_param(
+            "nop (below threshold)",
+            0xA042,
+            State(transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(5, 31)),
+            State(transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(5, 31)),
+        ),
+
+        # Test OSR does not refill after it has been written to
+        instruction_param(
+            "mov osr, x",
+            0xA0E1,
+            State(x_register=7, transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(0, 32)),
+            State(x_register=7, transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(7, 0)),
+        ),
+
+        # Test PULL does nothing when OSR is full
+        instruction_param(
+            "pull block (OSR full and FIFO not empty)",
+            0x80A0,
+            State(transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(5, 0)),
+            State(transmit_fifo=deque([0xAAAA_AAAA]), output_shift_register=ShiftRegister(5, 0)),
+        ),
+
+        instruction_param(
+            "pull block (OSR full and FIFO empty)",
+            0x80A0,
+            State(transmit_fifo=deque(), output_shift_register=ShiftRegister(5, 0)),
+            State(transmit_fifo=deque(), output_shift_register=ShiftRegister(5, 0)),
+        ),
+
+        instruction_param(
+            "pull noblock (OSR full and FIFO empty)",
+            0x8080,
+            State(x_register=7, transmit_fifo=deque(), output_shift_register=ShiftRegister(5, 0)),
+            State(x_register=7, transmit_fifo=deque(), output_shift_register=ShiftRegister(5, 0)),
+        ),
+
+        # Test PULL takes a single value when OSR is empty
+        instruction_param(
+            "pull block (OSR empty and FIFO not empty)",
+            0x80A0,
+            State(transmit_fifo=deque([1, 2]), output_shift_register=ShiftRegister(0, 32)),
+            State(transmit_fifo=deque([2]), output_shift_register=ShiftRegister(1, 0)),
+        ),
+
+        instruction_param(
+            "pull block (OSR empty and FIFO empty)",
+            0x80A0,
+            State(transmit_fifo=deque(), output_shift_register=ShiftRegister(0, 32)),
+            State(transmit_fifo=deque(), output_shift_register=ShiftRegister(0, 32)),
+            expected_program_counter=0,
+        ),
     ]
 )
 # fmt: on

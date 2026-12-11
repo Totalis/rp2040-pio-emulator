@@ -6,6 +6,8 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed auto-pull only refilling the OSR during `OUT` instructions - it now gets refilled on any clock cycle.
+- Fixed `PULL` discarding the contents of a full OSR when auto-pull is enabled - it now does nothing.
 - Updated dependencies used for development.
 
 ### Removed
