@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed `JMP !OSRE`, `PULL IFEMPTY` and `PUSH IFFULL` ignoring the pull and push thresholds.
 - Updated dependencies used for development.
 
 ### Removed
