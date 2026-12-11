@@ -1,3 +1,9 @@
+# :arrow_right: Please use the [`all-fixes`](https://github.com/Totalis/rp2040-pio-emulator/tree/all-fixes) branch
+
+This `main` branch is a copy of the [original project](https://github.com/NathanY3G/rp2040-pio-emulator). The fixes and new features in this fork are in [`all-fixes`](https://github.com/Totalis/rp2040-pio-emulator/tree/all-fixes).
+
+---
+
 # Emulator for the PIO Blocks within the RP2 Microcontroller Series (Python Edition)
 
 ![Build Status](https://github.com/NathanY3G/rp2040-pio-emulator/actions/workflows/package-ci.yml/badge.svg) ![Coverage](./docs/images/coverage-badge.svg) [![PyPI](https://img.shields.io/pypi/v/rp2040-pio-emulator?color=informational)](https://pypi.org/project/rp2040-pio-emulator/)
