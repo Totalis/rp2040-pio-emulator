@@ -169,7 +169,7 @@ def emulate(
     current_state = initial_state if initial_state else State()
     stalled = False
 
-    while not stop_when(opcodes[current_state.program_counter], current_state):
+    while not stop_when(_next_opcode(opcodes, current_state), current_state):
         previous_state = current_state
 
         if input_source:
@@ -180,7 +180,13 @@ def emulate(
                 pin_values=masked_values | masked_input,
             )
 
-        opcode = opcodes[current_state.program_counter]
+        opcode = _next_opcode(opcodes, current_state)
+
+        # Take the instruction supplied by OUT EXEC or MOV EXEC, if any. Please refer to the Forced
+        # and EXEC'd Instructions section (3.5.7) within the RP2040 Datasheet for more details.
+        exec_opcode = current_state.exec_opcode
+        if exec_opcode is not None:
+            current_state = replace(current_state, exec_opcode=None)
 
         (side_set_value, delay_value) = _extract_delay_and_side_set_from_opcode(
             opcode, side_set_count
@@ -255,16 +261,31 @@ def emulate(
                 current_state, side_set_base, side_set_count, side_set_value
             )
 
-        if not stalled:
-            current_state = _advance_program_counter(
-                emulation, condition_met, wrap_target, wrap_top, current_state
-            )
+        if stalled:
+            # Keep the supplied instruction, if any, until it completes
+            if exec_opcode is not None:
+                current_state = replace(current_state, exec_opcode=exec_opcode)
+        else:
+            # The program counter does not advance for supplied instructions
+            if exec_opcode is None:
+                current_state = _advance_program_counter(
+                    emulation, condition_met, wrap_target, wrap_top, current_state
+                )
 
-            current_state = _apply_delay_value(delay_value, current_state)
+            # Delay cycles are ignored by OUT EXEC and MOV EXEC themselves
+            if current_state.exec_opcode is None:
+                current_state = _apply_delay_value(delay_value, current_state)
 
         current_state = replace(current_state, clock=current_state.clock + 1)
 
         yield (previous_state, current_state)
+
+
+def _next_opcode(opcodes: List[int], state: State) -> int:
+    if state.exec_opcode is not None:
+        return state.exec_opcode
+
+    return opcodes[state.program_counter]
 
 
 def _normalize_input_source(logger: logging.Logger, input_source: Callable):

@@ -90,6 +90,12 @@ def read_from_y(state: State) -> int:
     return state.y_register
 
 
+def write_to_exec(data_supplier: Callable[[State], int], state: State) -> State:
+    """Uses the given data as the next instruction to execute."""
+
+    return replace(state, exec_opcode=data_supplier(state) & 0xFFFF)
+
+
 def write_to_isr(
     data_supplier: Callable[[State], int], state: State, count: int = 0
 ) -> State:

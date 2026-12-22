@@ -34,3 +34,5 @@ class State:
     )
     x_register: int = 0
     y_register: int = 0
+    # Instruction supplied by OUT EXEC or MOV EXEC, which is to be executed next
+    exec_opcode: int | None = None

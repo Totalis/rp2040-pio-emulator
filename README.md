@@ -53,10 +53,10 @@ Instruction | Supported                         | Notes
 JMP         | :heavy_check_mark:                | 
 WAIT        | :heavy_check_mark: :warning:      | IRQ variant is not supported
 IN          | :heavy_check_mark:                |
-OUT         | :heavy_check_mark: :construction: | EXEC destination not implemented
+OUT         | :heavy_check_mark:                |
 PUSH        | :heavy_check_mark:                | 
 PULL        | :heavy_check_mark:                | 
-MOV         | :heavy_check_mark: :construction: | STATUS source and EXEC destination not implemented
+MOV         | :heavy_check_mark: :construction: | STATUS source not implemented
 IRQ         | :heavy_multiplication_x:          |
 SET         | :heavy_check_mark:                |
 
