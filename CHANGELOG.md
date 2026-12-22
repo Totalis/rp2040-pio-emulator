@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed `MOV` to `PINS` ignoring `out_base` and `out_count`.
 - Updated dependencies used for development.
 
 ### Removed
