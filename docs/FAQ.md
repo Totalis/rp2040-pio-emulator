@@ -30,3 +30,35 @@ is equivalent to the one in the example above.
 def incoming_signals(clock: int) -> int:
     return 1 - (clock % 2)  # Toggle the value present on GPIO 0
 ```
+
+## Why does my program see inputs sooner than it does on the hardware?
+
+By default, instructions see the values present on the GPIO pins immediately.
+The hardware passes them through a synchronizer, which takes two clock cycles,
+and a program sees its own outputs after four. Set the `input_delay` parameter of
+`emulate()` to `True` to include these delays.
+
+Setting a bit within the `input_sync_bypass` parameter bypasses the synchronizer
+of the corresponding GPIO pin, like the `INPUT_SYNC_BYPASS` register.
+
+```python
+from pioemu import emulate
+
+program = [0x4001]  # in pins, 1
+
+def incoming_signals(clock: int) -> int:
+    return int(clock >= 3)  # GPIO 0 goes high at clock cycle 3
+
+for before, after in emulate(
+    program,
+    input_source=incoming_signals,
+    input_delay=True,
+    shift_isr_right=False,
+    stop_when=lambda _, state: state.clock > 6,
+):
+    print(f"[{before.clock}] {after.input_shift_register.contents:b}")  # 1 from cycle 5
+```
+
+The state machine is assumed to run at the system clock frequency, as clock
+dividers are not emulated. When continuing from an `initial_state`, its pins
+are taken to have been in that state beforehand.

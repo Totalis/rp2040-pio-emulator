@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from functools import partial
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple, TypeVar
 
 from .bit_operations import reverse_bits_32
 from .conditions import (
@@ -70,6 +70,8 @@ from .primitive_operations import (
 from .shift_register import ShiftRegister
 from .state import State
 
+T = TypeVar("T")
+
 
 class InstructionDecoder:
     """
@@ -89,6 +91,7 @@ class InstructionDecoder:
         jmp_pin: int,
         pull_threshold: int,
         push_threshold: int,
+        observe_pins: Callable[[State], State] | None = None,
     ):
         """
         Parameters
@@ -113,6 +116,9 @@ class InstructionDecoder:
             Number of bits shifted out of the Output Shift Register before it is considered empty.
         push_threshold : int
             Number of bits shifted into the Input Shift Register before it is considered full.
+        observe_pins : Callable[[State], State], optional
+            Supplies the state with the pin values that are seen by instructions when these differ
+            from the ones currently present on the pins.
         """
 
         self.shift_isr_method = shift_isr_method
@@ -122,6 +128,7 @@ class InstructionDecoder:
         self.out_count = out_count
         self.set_base = set_base
         self.set_count = set_count
+        self.observe_pins = observe_pins
 
         self.osr_empty_condition = partial(output_shift_register_empty, pull_threshold)
         self.isr_full_condition = partial(input_shift_register_full, push_threshold)
@@ -144,12 +151,12 @@ class InstructionDecoder:
             y_register_equals_zero,
             y_register_not_equal_to_zero,
             x_register_not_equal_to_y_register,
-            partial(gpio_high, jmp_pin),
+            self._using_observed_pins(partial(gpio_high, jmp_pin)),
             negate(self.osr_empty_condition),
         ]
 
         self.in_sources: List[Callable[[State], int] | None] = [
-            partial(read_from_pins, in_base),
+            self._using_observed_pins(partial(read_from_pins, in_base)),
             read_from_x,
             read_from_y,
             supplies_value(0),
@@ -160,7 +167,7 @@ class InstructionDecoder:
         ]
 
         self.mov_sources: List[Callable[[State], int] | None] = [
-            partial(read_from_pins, in_base),
+            self._using_observed_pins(partial(read_from_pins, in_base)),
             read_from_x,
             read_from_y,
             supplies_value(0),
@@ -390,6 +397,18 @@ class InstructionDecoder:
 
         return Emulation(
             always,
-            partial(stall_unless_predicate_met, condition),
+            partial(stall_unless_predicate_met, self._using_observed_pins(condition)),
             ProgramCounterAdvance.ALWAYS,
         )
+
+    def _using_observed_pins(
+        self, function: Callable[[State], T]
+    ) -> Callable[[State], T]:
+        """Makes a function which reads the pins use the values seen by the state machine."""
+
+        observe_pins = self.observe_pins
+
+        if observe_pins is None:
+            return function
+
+        return lambda state: function(observe_pins(state))

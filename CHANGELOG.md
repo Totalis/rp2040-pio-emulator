@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 - Pin mapping support for IN, MOV and WAIT instructions through `in_base`.
 - Support for the `EXEC` destination in `OUT` and `MOV` instructions.
+- Optional emulation of the delay before instructions see changes to the GPIO pins, including bypassing of the input synchronizers.
 
 ### Changed
 - Fixed program wrapping when `wrap_top` is zero - it was treated as if it had not been specified.
