@@ -4,6 +4,7 @@
 
 ### Added
 - Python 3.15 to the CI build matrix.
+- Support for the `EXEC` destination in `OUT` and `MOV` instructions.
 
 ### Changed
 - Updated dependencies used for development.
