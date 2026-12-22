@@ -15,6 +15,7 @@
 - Fixed `JMP !OSRE`, `PULL IFEMPTY` and `PUSH IFFULL` ignoring the pull and push thresholds.
 - Fixed `MOV` instructions ignoring the bit-reverse operation.
 - Fixed `MOV` to `PINS` ignoring `out_base` and `out_count`.
+- Fixed pin-sets for `OUT`, `SET` and side-set not wrapping after GPIO 31.
 - Updated dependencies used for development.
 
 ### Removed
