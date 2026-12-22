@@ -4,6 +4,7 @@
 
 ### Added
 - Python 3.15 to the CI build matrix.
+- Optional emulation of the delay before instructions see changes to the GPIO pins, including bypassing of the input synchronizers.
 
 ### Changed
 - Updated dependencies used for development.

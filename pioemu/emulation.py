@@ -26,6 +26,7 @@ from .instruction import (
     OutInstruction,
     ProgramCounterAdvance,
 )
+from .input_synchronizer import InputSynchronizer
 from .instruction_decoder import InstructionDecoder
 from .shift_register import ShiftRegister
 from .state import State
@@ -50,6 +51,8 @@ def emulate(
     side_set_base: int = 0,
     side_set_count: int = 0,
     jmp_pin: int = 0,
+    input_delay: bool = False,
+    input_sync_bypass: int = 0,
     wrap_target: int = 0,
     wrap_top: int = 0,
 ) -> Generator[Tuple[State, State], None, None]:
@@ -92,6 +95,13 @@ def emulate(
         Number of consecutive pins to include within the side-set.
     jmp_pin : int, optional
         Pin that determines the branch taken by JMP PIN instructions.
+    input_delay : bool, optional
+        Delay when instructions see the values present on the GPIO pins, as the hardware does, when
+        True. This is two clock cycles for incoming signals and four for the program's own outputs.
+        The input_source, if any, gets invoked for earlier clock cycles too.
+    input_sync_bypass : int, optional
+        Bit mask of the GPIO pins with bypassed input synchronizers, which shortens the above delays
+        by two clock cycles. Only used when input_delay is True.
     wrap_target : int, optional
         Program counter value to wrap to when the program counter reaches the wrap_top value.
     wrap_top : int, optional
@@ -127,6 +137,11 @@ def emulate(
     if set_count < 0 or set_count > 5:
         raise ValueError("emulate() invalid value for keyword argument: 'set_count'")
 
+    if input_sync_bypass < 0 or input_sync_bypass > 0xFFFF_FFFF:
+        raise ValueError(
+            "emulate() invalid value for keyword argument: 'input_sync_bypass'"
+        )
+
     if stop_when is None:
         raise ValueError("emulate() missing value for keyword argument: 'stop_when'")
 
@@ -142,6 +157,14 @@ def emulate(
 
     new_instruction_decoder = NewInstructionDecoder(side_set_count)
 
+    current_state = initial_state if initial_state else State()
+
+    input_synchronizer = (
+        InputSynchronizer(current_state, input_source, input_sync_bypass)
+        if input_delay
+        else None
+    )
+
     old_instruction_decoder = InstructionDecoder(
         shift_isr_method,
         shift_osr_method,
@@ -150,11 +173,11 @@ def emulate(
         set_base,
         set_count,
         jmp_pin,
+        observe_pins=input_synchronizer.observe if input_synchronizer else None,
     )
 
     wrap_top = wrap_top or len(opcodes) - 1
 
-    current_state = initial_state if initial_state else State()
     stalled = False
 
     while not stop_when(opcodes[current_state.program_counter], current_state):
@@ -243,10 +266,15 @@ def emulate(
 
         current_state = replace(current_state, clock=current_state.clock + 1)
 
+        if input_synchronizer:
+            input_synchronizer.record(previous_state.clock + 1, current_state)
+
         yield (previous_state, current_state)
 
 
-def _normalize_input_source(logger: logging.Logger, input_source: Callable):
+def _normalize_input_source(
+    logger: logging.Logger, input_source: Callable
+) -> Callable[[State], int]:
     parameter_type = _get_input_source_parameter_type(input_source)
 
     if parameter_type == State:
