@@ -26,6 +26,9 @@ from pioemu.bit_operations import update_bits_32
         pytest.param(0xFFFF_FFFF, 0x0000_0000, 11, 20, 0x8000_07FF),
         pytest.param(0x0000_0000, 0xFFFF_FFFF, 31, 1, 0x8000_0000),
         pytest.param(0xDEAD_BEEF, 0x0000_F00D, 16, 16, 0xF00D_BEEF),
+        pytest.param(0x0000_0000, 0xFFFF_FFFF, 30, 5, 0xC000_0007),
+        pytest.param(0xFFFF_FFFF, 0x0000_0000, 30, 5, 0x3FFF_FFF8),
+        pytest.param(0x0000_0000, 0xDEAD_BEEF, 16, 32, 0xBEEF_DEAD),
     ],
 )
 def test_update_bits_32(

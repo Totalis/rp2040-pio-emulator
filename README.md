@@ -67,8 +67,6 @@ This software is under development and currently has limitations - the notable o
 
 1. No support for pin-sets associated with `IN`; all pin numbers are with respect to GPIO 0.
 
-1. Pin-sets do not wrap after GPIO 31.
-
 1. `PULL IFEMPTY` and `PUSH IFFULL` do not respect the pull and push thresholds.
 
 1. No direct support for the concurrent running of multiple PIO programs;

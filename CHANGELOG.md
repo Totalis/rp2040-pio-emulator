@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed pin-sets for `OUT`, `SET` and side-set not wrapping after GPIO 31.
 - Updated dependencies used for development.
 
 ### Removed

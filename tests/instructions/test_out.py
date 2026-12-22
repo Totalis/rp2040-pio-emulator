@@ -158,6 +158,14 @@ def test_out_instruction(opcode, initial_state: State, expected_state: State):
         State(pin_values=0x02EE_E800, output_shift_register=ShiftRegister(0x0000_0003, 30)),
         id="out pins, 15",
     ),
+    pytest.param(
+        0x6004,
+        30,
+        4,
+        State(pin_values=0x0000_0000, output_shift_register=ShiftRegister(0x0000_000F, 0)),
+        State(pin_values=0xC000_0003, output_shift_register=ShiftRegister(0x0000_0000, 4)),
+        id="out pins, 4 wraps after GPIO 31",
+    ),
 ])
 # fmt: on
 def test_out_to_pins(
@@ -179,6 +187,14 @@ def test_out_to_pins(
         State(pin_directions=0xFFFF_FFFF, output_shift_register=ShiftRegister(0xAAAA_AAAA, 0)),
         State(pin_directions=0xFFAA_AAAA, output_shift_register=ShiftRegister(0x0000_00AA, 24)),
         id="out pindirs, 24",
+    ),
+    pytest.param(
+        0x6084,
+        30,
+        4,
+        State(pin_directions=0xFFFF_FFFF, output_shift_register=ShiftRegister(0x0000_0005, 0)),
+        State(pin_directions=0x7FFF_FFFD, output_shift_register=ShiftRegister(0x0000_0000, 4)),
+        id="out pindirs, 4 wraps after GPIO 31",
     ),
 ])
 # fmt: on

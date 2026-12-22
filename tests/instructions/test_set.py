@@ -74,6 +74,14 @@ def test_set_y_register():
         State(pin_values=0x0000_0001),
         id="set pins masks bits outside set_count",
     ),
+    pytest.param(
+        0xE01F,  # set pins, 31
+        30,
+        5,
+        State(pin_values=0x0000_0000),
+        State(pin_values=0xC000_0007),
+        id="set pins wraps after GPIO 31",
+    ),
 ])
 # fmt: on
 def test_set_to_pins(
@@ -103,6 +111,14 @@ def test_set_to_pins(
         State(pin_directions=0x0000_0000),
         State(pin_directions=0x0000_0001),
         id="set pindirs masks bits outside set_count",
+    ),
+    pytest.param(
+        0xE09F,  # set pindirs, 31
+        30,
+        5,
+        State(pin_directions=0x0000_0000),
+        State(pin_directions=0xC000_0007),
+        id="set pindirs wraps after GPIO 31",
     ),
 ])
 # fmt: on

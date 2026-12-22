@@ -14,10 +14,15 @@
 
 
 def update_bits_32(value, new_value, bit_position=0, bit_count=32):
-    """Updates an existing value with up to 32 bits from another value."""
+    """Updates an existing value with up to 32 bits from another value.
+
+    Any bits positioned after bit 31 wrap around to bit 0.
+    """
 
     bit_mask = ((1 << bit_count) - 1) << bit_position
+    new_bits = (new_value << bit_position) & bit_mask
 
-    return (
-        (value & ~bit_mask) | ((new_value << bit_position) & bit_mask)
-    ) & 0xFFFF_FFFF
+    bit_mask |= bit_mask >> 32
+    new_bits |= new_bits >> 32
+
+    return ((value & ~bit_mask) | new_bits) & 0xFFFF_FFFF
