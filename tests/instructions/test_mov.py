@@ -248,3 +248,24 @@ def test_mov_instruction(opcode: int, initial_state: State, expected_state: Stat
     )
 
     assert new_state == expected_state
+
+
+@pytest.mark.parametrize(
+    "opcode, out_base, out_count, expected_pin_values",
+    [
+        pytest.param(0xA001, 8, 4, 0xFFFF_F5FF, id="mov pins, x"),
+        pytest.param(0xA009, 8, 4, 0xFFFF_FAFF, id="mov pins, ~x"),
+        pytest.param(0xA001, 0, 32, 0x0000_0035, id="mov pins, x to all pins"),
+    ],
+)
+def test_mov_to_pins_uses_out_pin_mapping(
+    opcode: int, out_base: int, out_count: int, expected_pin_values: int
+):
+    _, new_state = emulate_single_instruction(
+        opcode,
+        initial_state=State(pin_values=0xFFFF_FFFF, x_register=0x0000_0035),
+        out_base=out_base,
+        out_count=out_count,
+    )
+
+    assert new_state.pin_values == expected_pin_values

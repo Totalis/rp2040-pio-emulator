@@ -14,6 +14,7 @@
 - Fixed `PULL` discarding the contents of a full OSR when auto-pull is enabled - it now does nothing.
 - Fixed `JMP !OSRE`, `PULL IFEMPTY` and `PUSH IFFULL` ignoring the pull and push thresholds.
 - Fixed `MOV` instructions ignoring the bit-reverse operation.
+- Fixed `MOV` to `PINS` ignoring `out_base` and `out_count`.
 - Updated dependencies used for development.
 
 ### Removed
