@@ -60,6 +60,8 @@ from .primitive_operations import (
     read_from_osr,
     shift_from_osr,
     read_from_pins,
+    read_from_receive_fifo_status,
+    read_from_transmit_fifo_status,
     read_from_x,
     read_from_y,
     stall_unless_predicate_met,
@@ -100,6 +102,8 @@ class InstructionDecoder:
         push_threshold: int,
         observe_pins: Callable[[State, bool], State] | None = None,
         state_machine: int = 0,
+        status_sel: int = 0,
+        status_n: int = 0,
     ):
         """
         Parameters
@@ -130,6 +134,10 @@ class InstructionDecoder:
             use the input mapping.
         state_machine : int
             Number of the state machine, which is added to the relative indices of IRQ flags.
+        status_sel : int
+            FIFO to use for MOV (from STATUS) instructions: 0 for transmit and 1 for receive.
+        status_n : int
+            Number of words that the above FIFO is compared with.
         """
 
         self.shift_isr_method = shift_isr_method
@@ -178,13 +186,19 @@ class InstructionDecoder:
             read_from_osr,
         ]
 
+        read_from_fifo_status = (
+            read_from_receive_fifo_status
+            if status_sel
+            else read_from_transmit_fifo_status
+        )
+
         self.mov_sources: List[Callable[[State], int] | None] = [
             self._using_observed_pins(partial(read_from_pins, in_base)),
             read_from_x,
             read_from_y,
             supplies_value(0),
             None,
-            None,
+            partial(read_from_fifo_status, status_n),
             read_from_isr,
             read_from_osr,
         ]

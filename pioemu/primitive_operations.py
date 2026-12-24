@@ -78,6 +78,18 @@ def read_from_pins(pin_base: int, state: State) -> int:
     return (pin_values >> pin_base | pin_values << (32 - pin_base)) & 0xFFFF_FFFF
 
 
+def read_from_receive_fifo_status(level: int, state: State) -> int:
+    """Reads all ones when the receive FIFO has fewer words than the given level, otherwise zero."""
+
+    return 0xFFFF_FFFF if len(state.receive_fifo) < level else 0
+
+
+def read_from_transmit_fifo_status(level: int, state: State) -> int:
+    """Reads all ones when the transmit FIFO has fewer words than the given level, otherwise zero."""
+
+    return 0xFFFF_FFFF if len(state.transmit_fifo) < level else 0
+
+
 def read_from_x(state: State) -> int:
     """Reads the contents of the X scratch register."""
 

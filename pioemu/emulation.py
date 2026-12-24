@@ -59,6 +59,8 @@ def emulate(
     input_delay: bool = False,
     input_sync_bypass: int = 0,
     state_machine: int = 0,
+    status_sel: int = 0,
+    status_n: int = 0,
     wrap_target: int = 0,
     wrap_top: int | None = None,
 ) -> Generator[Tuple[State, State], None, None]:
@@ -125,6 +127,11 @@ def emulate(
         by two clock cycles. Only used when input_delay is True.
     state_machine : int, optional
         Number of the state machine, which is used by IRQ and WAIT IRQ instructions with REL.
+    status_sel : int, optional
+        FIFO that determines the STATUS source of MOV instructions: 0 for transmit and 1 for receive.
+    status_n : int, optional
+        The STATUS source of MOV instructions is all ones when the FIFO selected by status_sel has
+        fewer words than this, otherwise it is zero.
     wrap_target : int, optional
         Program counter value to wrap to when the program counter reaches the wrap_top value.
     wrap_top : int, optional
@@ -178,6 +185,12 @@ def emulate(
             "emulate() invalid value for keyword argument: 'side_set_count'"
         )
 
+    if status_sel < 0 or status_sel > 1:
+        raise ValueError("emulate() invalid value for keyword argument: 'status_sel'")
+
+    if status_n < 0 or status_n > 15:
+        raise ValueError("emulate() invalid value for keyword argument: 'status_n'")
+
     if stop_when is None:
         raise ValueError("emulate() missing value for keyword argument: 'stop_when'")
 
@@ -214,6 +227,8 @@ def emulate(
         push_threshold,
         observe_pins=input_synchronizer.observe if input_synchronizer else None,
         state_machine=state_machine,
+        status_sel=status_sel,
+        status_n=status_n,
     )
 
     if wrap_top is None:

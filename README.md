@@ -56,14 +56,12 @@ IN          | :heavy_check_mark:                |
 OUT         | :heavy_check_mark:                |
 PUSH        | :heavy_check_mark:                | 
 PULL        | :heavy_check_mark:                | 
-MOV         | :heavy_check_mark: :construction: | STATUS source not implemented
+MOV         | :heavy_check_mark:                |
 IRQ         | :heavy_check_mark:                |
 SET         | :heavy_check_mark:                |
 
 ## Known Limitations
 This software is under development and currently has limitations - the notable ones are:
-
-1. Not all of the available instructions are supported - please refer to the table above.
 
 1. No direct support for the concurrent running of multiple PIO programs;
    a single State Machine is emulated and not an entire PIO block.
