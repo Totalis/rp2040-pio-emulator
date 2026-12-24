@@ -16,7 +16,6 @@ import logging
 from dataclasses import replace
 from typing import Callable, Generator, List, Optional, Tuple
 
-from .bit_operations import update_bits_32
 from .decoding.instruction_decoder import InstructionDecoder as NewInstructionDecoder
 from .instruction import (
     Emulation,
@@ -28,6 +27,7 @@ from .instruction import (
 )
 from .input_synchronizer import InputSynchronizer
 from .instruction_decoder import InstructionDecoder
+from .primitive_operations import write_pin_values
 from .shift_register import ShiftRegister
 from .state import State
 
@@ -197,11 +197,15 @@ def emulate(
         previous_state = current_state
 
         if input_source:
-            masked_values = current_state.pin_values & current_state.pin_directions
-            masked_input = input_source(current_state) & ~current_state.pin_directions
-            current_state = replace(
-                current_state,
-                pin_values=masked_values | masked_input,
+            # Values written to a pin while it is an input appear once it becomes an output. Keep them
+            # apart, so that they are not lost when the pin takes the value from the input_source.
+            if current_state.output_values is None:
+                current_state = replace(
+                    current_state, output_values=current_state.pin_values
+                )
+
+            current_state = _drive_output_pins(
+                replace(current_state, pin_values=input_source(current_state))
             )
 
         opcode = _next_opcode(opcodes, current_state)
@@ -294,6 +298,8 @@ def emulate(
             current_state = _apply_side_set_to_pin_values(
                 current_state, side_set_base, side_set_count, side_set_value
             )
+
+        current_state = _drive_output_pins(current_state)
 
         if stalled:
             # Keep the supplied instruction, if any, until it completes
@@ -443,5 +449,16 @@ def _extract_delay_and_side_set_from_opcode(
 def _apply_side_set_to_pin_values(
     state: State, pin_base: int, pin_count: int, pin_values: int
 ) -> State:
-    new_pin_values = update_bits_32(state.pin_values, pin_values, pin_base, pin_count)
-    return replace(state, pin_values=new_pin_values)
+    return write_pin_values(state, pin_values, pin_base, pin_count)
+
+
+def _drive_output_pins(state: State) -> State:
+    """Updates the pins that are outputs with the values written to them."""
+
+    if state.output_values is None:
+        return state
+
+    masked_outputs = state.output_values & state.pin_directions
+    masked_inputs = state.pin_values & ~state.pin_directions
+
+    return replace(state, pin_values=masked_outputs | masked_inputs)

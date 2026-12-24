@@ -118,6 +118,21 @@ def write_to_osr(
     )
 
 
+def write_pin_values(state: State, values: int, pin_base: int, pin_count: int) -> State:
+    """Writes to the output values, or to the pins themselves when these are not kept apart."""
+
+    if state.output_values is None:
+        return replace(
+            state,
+            pin_values=update_bits_32(state.pin_values, values, pin_base, pin_count),
+        )
+
+    return replace(
+        state,
+        output_values=update_bits_32(state.output_values, values, pin_base, pin_count),
+    )
+
+
 def write_to_pin_directions(
     pin_base: int, pin_count: int, data_supplier: Callable[[State], int], state: State
 ) -> State:
@@ -136,12 +151,7 @@ def write_to_pins(
 ) -> State:
     """Copies the given data into the pin values register."""
 
-    return replace(
-        state,
-        pin_values=update_bits_32(
-            state.pin_values, data_supplier(state), pin_base, pin_count
-        ),
-    )
+    return write_pin_values(state, data_supplier(state), pin_base, pin_count)
 
 
 def write_to_program_counter(

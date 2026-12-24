@@ -36,3 +36,6 @@ class State:
     y_register: int = 0
     # Instruction supplied by OUT EXEC or MOV EXEC, which is to be executed next
     exec_opcode: int | None = None
+    # Values written to the pins, including those that are inputs. Only kept apart from the values
+    # present on the pins (pin_values) when there is an input_source.
+    output_values: int | None = None
