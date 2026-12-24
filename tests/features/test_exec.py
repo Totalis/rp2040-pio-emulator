@@ -58,12 +58,14 @@ def test_instruction_is_executed_on_next_clock_cycle(opcode: int, initial_state:
     assert second.exec_opcode is None
 
 
-def test_only_the_supplied_instruction_is_delayed():
+def test_both_instructions_are_delayed():
     # out exec, 16 [7] with set x, 5 [2]
     first, second = run([0x67F0, Opcodes.nop()], 2, osr_with(0xE225))
 
-    assert first.clock == 1
-    assert second.clock == 4
+    assert first.clock == 8
+    assert first.x_register == 0
+    assert second.clock == 11
+    assert second.x_register == 5
 
 
 def test_side_set_applies_to_both_instructions():
