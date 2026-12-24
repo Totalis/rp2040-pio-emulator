@@ -36,39 +36,53 @@ def clock_cycle_when(opcodes, predicate, **kwargs):
 
 
 @pytest.mark.parametrize(
-    "keywords, expected_clock",
+    "keywords, expected_delay",
     [
-        pytest.param({}, 10, id="off by default"),
-        pytest.param({"input_sync_bypass": 1}, 10, id="bypass has no effect alone"),
-        pytest.param({"input_delay": True}, 12, id="synchronized"),
-        pytest.param({"input_delay": True, "input_sync_bypass": 1}, 10, id="bypassed"),
-        pytest.param({"input_delay": True, "input_sync_bypass": 2}, 12, id="other pin"),
+        pytest.param({}, 0, id="off by default"),
+        pytest.param({"input_sync_bypass": 1}, 0, id="bypass has no effect alone"),
+        pytest.param({"input_delay": True}, 3, id="synchronized"),
+        pytest.param({"input_delay": True, "input_sync_bypass": 1}, 1, id="bypassed"),
+        pytest.param({"input_delay": True, "input_sync_bypass": 2}, 3, id="other pin"),
     ],
 )
 @pytest.mark.parametrize(
-    "opcodes, predicate",
+    "opcodes, predicate, uses_mapping",
     [
         pytest.param(
             [IN_PINS],
             lambda state: state.input_shift_register.contents != 0,
+            True,
             id="in pins, 1",
         ),
         pytest.param(
-            [MOV_X_PINS], lambda state: state.x_register != 0, id="mov x, pins"
+            [MOV_X_PINS],
+            lambda state: state.x_register != 0,
+            True,
+            id="mov x, pins",
+        ),
+        pytest.param(
+            [0x20A0, Opcodes.nop()],
+            lambda state: state.program_counter == 1,
+            True,
+            id="wait 1 pin, 0",
         ),
         pytest.param(
             [0x2080, Opcodes.nop()],
             lambda state: state.program_counter == 1,
+            False,
             id="wait 1 gpio, 0",
         ),
         pytest.param(
             [0x00C2, 0x0000, Opcodes.nop()],  # Samples the pin on even clock cycles
             lambda state: state.program_counter == 2,
+            False,
             id="jmp pin, 2",
         ),
     ],
 )
-def test_incoming_signals_are_seen_late(opcodes, predicate, keywords, expected_clock):
+def test_incoming_signals_are_seen_late(
+    opcodes, predicate, uses_mapping, keywords, expected_delay
+):
     def goes_high_at_clock_cycle_10(clock: int) -> int:
         return int(clock >= 10)
 
@@ -76,7 +90,10 @@ def test_incoming_signals_are_seen_late(opcodes, predicate, keywords, expected_c
         opcodes, predicate, input_source=goes_high_at_clock_cycle_10, **keywords
     )
 
-    assert clock == expected_clock
+    if "input_delay" in keywords and not uses_mapping:
+        expected_delay -= 1
+
+    assert clock == 10 + expected_delay
 
 
 @pytest.mark.parametrize(
@@ -99,6 +116,24 @@ def test_own_outputs_are_seen_late(delay_cycles, keywords, expected_delay):
     )
 
     assert clock == max(expected_delay, delay_cycles + 1)
+
+
+@pytest.mark.parametrize(
+    "keywords, expected_delay",
+    [
+        pytest.param({"input_delay": True}, 3, id="synchronized"),
+        pytest.param({"input_delay": True, "input_sync_bypass": 1}, 1, id="bypassed"),
+    ],
+)
+def test_wait_gpio_sees_own_outputs_sooner(keywords, expected_delay):
+    clock = clock_cycle_when(
+        [SET_PINS_1, 0x2080, Opcodes.nop()],  # wait 1 gpio, 0
+        lambda state: state.program_counter == 2,
+        initial_state=State(pin_directions=1),
+        **keywords,
+    )
+
+    assert clock == expected_delay
 
 
 def test_pin_values_are_not_delayed():
@@ -129,7 +164,7 @@ def test_short_pulses_are_seen_later_rather_than_missed():
         )
     ]
 
-    assert samples == [0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+    assert samples == [0, 0, 0, 0, 0, 0, 0, 1, 0, 0]
 
 
 def test_changes_of_pin_direction_are_seen_late():
@@ -162,7 +197,7 @@ def test_input_source_receives_earlier_states():
     ):
         pass
 
-    assert received[-1] == (2, 2)  # Read by the instruction at clock cycle 4
+    assert received[-1] == (1, 1)  # Read by the instruction at clock cycle 4
 
 
 def test_pins_are_taken_to_have_been_in_initial_state_beforehand():

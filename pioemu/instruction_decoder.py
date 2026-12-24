@@ -86,7 +86,7 @@ class InstructionDecoder:
         set_base: int,
         set_count: int,
         jmp_pin: int,
-        observe_pins: Callable[[State], State] | None = None,
+        observe_pins: Callable[[State, bool], State] | None = None,
     ):
         """
         Parameters
@@ -105,9 +105,10 @@ class InstructionDecoder:
             Number of consecutive pins to write for SET instructions.
         jmp_pin : int
             Pin that determines the branch taken by JMP PIN instructions.
-        observe_pins : Callable[[State], State], optional
+        observe_pins : Callable[[State, bool], State], optional
             Supplies the state with the pin values that are seen by instructions when these differ
-            from the ones currently present on the pins.
+            from the ones currently present on the pins. The second argument is True for those that
+            use the input mapping.
         """
 
         self.shift_isr_method = shift_isr_method
@@ -136,7 +137,7 @@ class InstructionDecoder:
             y_register_equals_zero,
             y_register_not_equal_to_zero,
             x_register_not_equal_to_y_register,
-            self._using_observed_pins(partial(gpio_high, jmp_pin)),
+            self._using_observed_pins(partial(gpio_high, jmp_pin), mapped=False),
             negate(output_shift_register_empty),
         ]
 
@@ -375,14 +376,18 @@ class InstructionDecoder:
         else:
             condition = partial(gpio_low, instruction.index)
 
+        observed_condition = self._using_observed_pins(
+            condition, mapped=instruction.source == 1
+        )
+
         return Emulation(
             always,
-            partial(stall_unless_predicate_met, self._using_observed_pins(condition)),
+            partial(stall_unless_predicate_met, observed_condition),
             ProgramCounterAdvance.ALWAYS,
         )
 
     def _using_observed_pins(
-        self, function: Callable[[State], T]
+        self, function: Callable[[State], T], mapped: bool = True
     ) -> Callable[[State], T]:
         """Makes a function which reads the pins use the values seen by the state machine."""
 
@@ -391,4 +396,4 @@ class InstructionDecoder:
         if observe_pins is None:
             return function
 
-        return lambda state: function(observe_pins(state))
+        return lambda state: function(observe_pins(state, mapped))

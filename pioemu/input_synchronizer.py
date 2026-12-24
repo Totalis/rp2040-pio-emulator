@@ -22,10 +22,14 @@ class InputSynchronizer:
     """
     Models the time taken for the levels on the GPIO pins to be seen by a state machine.
 
-    Incoming signals are seen two clock cycles late, due to the synchronizers, or immediately when
-    those are bypassed. The state machine sees its own outputs four clock cycles after writing them,
-    or two when bypassed. Please refer to the Output Priority (3.5.6.1) and Input Synchronisers
-    (3.5.6.3) sections within the RP2040 Datasheet for more details.
+    There is a register between the state machine and the pins, a synchronizer that takes two clock
+    cycles, and a register between the input mapping and the state machine. The state machine thus
+    sees its own outputs four clock cycles after writing them and incoming signals three clock cycles
+    late, or two fewer when the synchronizers are bypassed. Please refer to the Output Priority
+    (3.5.6.1) and Input Synchronisers (3.5.6.3) sections within the RP2040 Datasheet.
+
+    JMP PIN and WAIT GPIO do not use the input mapping and see the pins one clock cycle sooner. This
+    is not mentioned in the datasheet but was measured on the hardware.
     """
 
     def __init__(
@@ -59,30 +63,30 @@ class InputSynchronizer:
 
         self._history.append((start, state))
 
-    def observe(self, state: State) -> State:
-        """Returns the given state with the pin values that the state machine currently sees."""
-
-        clock = state.clock
+    def observe(self, state: State, mapped: bool) -> State:
+        """
+        Returns the given state with the pin values that the state machine currently sees, either
+        through the input mapping or directly.
+        """
 
         # A pin written during one clock cycle has its new value in the state for the next
-        pin_values = self._pin_values(outputs_at=clock - 3, inputs_at=clock - 2)
+        clock = state.clock - (1 if mapped else 0)
+        pin_values = self._pin_values_at(clock - 2)
 
         if self._bypass:
-            bypassed_values = self._pin_values(outputs_at=clock - 1, inputs_at=clock)
+            bypassed_values = self._pin_values_at(clock)
             pin_values = (pin_values & ~self._bypass) | (bypassed_values & self._bypass)
 
         return replace(state, pin_values=pin_values)
 
-    def _pin_values(self, outputs_at: int, inputs_at: int) -> int:
-        outputs = self._state_at(outputs_at)
-        inputs = self._state_at(inputs_at)
+    def _pin_values_at(self, clock: int) -> int:
+        state = self._state_at(clock)
 
-        input_values = (
-            self._input_source(inputs) if self._input_source else inputs.pin_values
-        )
+        if self._input_source is None:
+            return state.pin_values
 
-        return (outputs.pin_values & outputs.pin_directions) | (
-            input_values & ~outputs.pin_directions
+        return (state.pin_values & state.pin_directions) | (
+            self._input_source(state) & ~state.pin_directions
         )
 
     def _state_at(self, clock: int) -> State:
