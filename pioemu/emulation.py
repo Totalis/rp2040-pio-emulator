@@ -249,11 +249,12 @@ def emulate(
                     emulation, condition_met, wrap_target, wrap_top, current_state
                 )
 
-            # Delay cycles are ignored by OUT EXEC and MOV EXEC themselves
-            if current_state.exec_opcode is None:
-                current_state = _apply_delay_value(
-                    instruction, condition_met, delay_value, current_state
-                )
+            # This includes the delay cycles of OUT EXEC and MOV EXEC, which take place before the
+            # supplied instruction gets executed. The RP2040 Datasheet states that they are ignored
+            # but this was found not to be the case when measured on the hardware.
+            current_state = _apply_delay_value(
+                instruction, condition_met, delay_value, current_state
+            )
 
         current_state = replace(current_state, clock=current_state.clock + 1)
 
