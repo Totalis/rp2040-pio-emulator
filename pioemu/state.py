@@ -34,3 +34,6 @@ class State:
     )
     x_register: int = 0
     y_register: int = 0
+    irq_flags: int = 0
+    # IRQ WAIT instruction that has set its flag and is waiting for it to be cleared
+    irq_wait_opcode: int | None = None

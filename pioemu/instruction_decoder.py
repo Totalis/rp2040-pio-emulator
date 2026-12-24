@@ -31,12 +31,19 @@ from .instruction import (
     Emulation,
     InInstruction,
     Instruction,
+    IrqInstruction,
     JmpInstruction,
     OutInstruction,
     ProgramCounterAdvance,
     PullInstruction,
     PushInstruction,
     WaitInstruction,
+)
+from .instructions.irq import (
+    irq_clear,
+    irq_set,
+    irq_set_and_wait,
+    wait_for_irq,
 )
 from .instructions.pull import (
     pull_blocking,
@@ -84,6 +91,7 @@ class InstructionDecoder:
         set_base: int,
         set_count: int,
         jmp_pin: int,
+        state_machine: int = 0,
     ):
         """
         Parameters
@@ -102,6 +110,8 @@ class InstructionDecoder:
             Number of consecutive pins to write for SET instructions.
         jmp_pin : int
             Pin that determines the branch taken by JMP PIN instructions.
+        state_machine : int
+            Number of the state machine, which is added to the relative indices of IRQ flags.
         """
 
         self.shift_isr_method = shift_isr_method
@@ -110,6 +120,7 @@ class InstructionDecoder:
         self.out_count = out_count
         self.set_base = set_base
         self.set_count = set_count
+        self.state_machine = state_machine
 
         self.decoding_functions: List[Callable[[int], Optional[Emulation]]] = [
             lambda _: None,
@@ -209,6 +220,8 @@ class InstructionDecoder:
         match instruction:
             case InInstruction():
                 emulation = self._decode_in(instruction)
+            case IrqInstruction():
+                emulation = self._decode_irq(instruction)
             case JmpInstruction():
                 emulation = self._decode_jmp(instruction)
             case OutInstruction():
@@ -237,6 +250,28 @@ class InstructionDecoder:
 
         decoding_function = self.decoding_functions[(opcode >> 13) & 7]
         return decoding_function(opcode)
+
+    def _decode_irq(self, instruction: IrqInstruction) -> Emulation:
+        flag = self._irq_flag(instruction.index, instruction.relative)
+
+        emulate: Callable[[State], State | None]
+
+        if instruction.clear:
+            emulate = partial(irq_clear, flag)
+        elif instruction.wait:
+            emulate = partial(irq_set_and_wait, flag, instruction.opcode)
+        else:
+            emulate = partial(irq_set, flag)
+
+        return Emulation(always, emulate, ProgramCounterAdvance.ALWAYS, instruction)
+
+    def _irq_flag(self, index: int, relative: bool) -> int:
+        """Returns the number of the IRQ flag that is selected by an instruction."""
+
+        if relative:  # Only affects the two least significant bits
+            return (index & 4) | ((index + self.state_machine) & 3)
+
+        return index
 
     def _decode_jmp(self, instruction: JmpInstruction) -> Optional[Emulation]:
         condition = self.jmp_conditions[instruction.condition]
@@ -362,8 +397,16 @@ class InstructionDecoder:
             instruction,
         )
 
-    @staticmethod
-    def _decode_wait(instruction: WaitInstruction) -> Emulation:
+    def _decode_wait(self, instruction: WaitInstruction) -> Emulation:
+        if instruction.source == 2:  # IRQ
+            flag = self._irq_flag(instruction.index & 7, bool(instruction.index & 0x10))
+
+            return Emulation(
+                always,
+                partial(wait_for_irq, flag, instruction.polarity),
+                ProgramCounterAdvance.ALWAYS,
+            )
+
         if instruction.polarity:
             condition = partial(gpio_high, instruction.index)
         else:

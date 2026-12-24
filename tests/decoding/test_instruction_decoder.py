@@ -15,6 +15,7 @@ import pytest
 from pioemu.decoding.instruction_decoder import InstructionDecoder
 from pioemu.instruction import (
     InInstruction,
+    IrqInstruction,
     JmpInstruction,
     OutInstruction,
     PullInstruction,
@@ -252,4 +253,38 @@ def test_decoding_of_wait_instruction(
         polarity=expected_polarity,
         delay_cycles=expected_delay_cycles,
         side_set_value=expected_side_set_value,
+    )
+
+
+@pytest.mark.parametrize(
+    "opcode, side_set_count, index, relative, clear, wait, delay_cycles, side_set_value",
+    [
+        pytest.param(0xC000, 0, 0, False, False, False, 0, 0, id="irq 0"),
+        pytest.param(0xC325, 0, 5, False, False, True, 3, 0, id="irq wait 5 [3]"),
+        pytest.param(
+            0xD842, 2, 2, False, True, False, 0, 3, id="irq clear 2 side 0b11"
+        ),
+        pytest.param(0xD113, 1, 3, True, False, False, 1, 1, id="irq 3 rel side 1 [1]"),
+    ],
+)
+def test_decoding_of_irq_instruction(
+    opcode: int,
+    side_set_count: int,
+    index: int,
+    relative: bool,
+    clear: bool,
+    wait: bool,
+    delay_cycles: int,
+    side_set_value: int,
+):
+    decoded_instruction = InstructionDecoder(side_set_count).decode(opcode)
+
+    assert decoded_instruction == IrqInstruction(
+        opcode=opcode,
+        index=index,
+        relative=relative,
+        clear=clear,
+        wait=wait,
+        delay_cycles=delay_cycles,
+        side_set_value=side_set_value,
     )

@@ -37,6 +37,7 @@ def emulate(
     stop_when: Callable[[int, State], bool],
     initial_state: State | None = None,
     input_source: Callable[[State], int] | Callable[[int], int] | None = None,
+    irq_source: Callable[[State], int] | None = None,
     auto_pull: bool = False,
     auto_push: bool = False,
     pull_threshold: int = 32,
@@ -50,6 +51,7 @@ def emulate(
     side_set_base: int = 0,
     side_set_count: int = 0,
     jmp_pin: int = 0,
+    state_machine: int = 0,
     wrap_target: int = 0,
     wrap_top: int = 0,
 ) -> Generator[Tuple[State, State], None, None]:
@@ -66,6 +68,10 @@ def emulate(
         Initial values to use.
     input_source : Callable, optional
         Invoked before each instruction to obtain the values currently present on the GPIO pins.
+    irq_source : Callable, optional
+        Invoked for each clock cycle, including delay cycles, to obtain the current IRQ flags. The
+        given State has the flags as left by the program, which can be returned with some of them set
+        or cleared to act on behalf of the processor or another state machine.
     auto_pull : bool, optional
         Automatically refill the Output Shift Reigster (OSR) from its associated FIFO when True.
     auto_push : bool, optional
@@ -92,6 +98,8 @@ def emulate(
         Number of consecutive pins to include within the side-set.
     jmp_pin : int, optional
         Pin that determines the branch taken by JMP PIN instructions.
+    state_machine : int, optional
+        Number of the state machine, which is used by IRQ and WAIT IRQ instructions with REL.
     wrap_target : int, optional
         Program counter value to wrap to when the program counter reaches the wrap_top value.
     wrap_top : int, optional
@@ -127,6 +135,11 @@ def emulate(
     if set_count < 0 or set_count > 5:
         raise ValueError("emulate() invalid value for keyword argument: 'set_count'")
 
+    if state_machine < 0 or state_machine > 3:
+        raise ValueError(
+            "emulate() invalid value for keyword argument: 'state_machine'"
+        )
+
     if stop_when is None:
         raise ValueError("emulate() missing value for keyword argument: 'stop_when'")
 
@@ -150,14 +163,16 @@ def emulate(
         set_base,
         set_count,
         jmp_pin,
+        state_machine,
     )
 
     wrap_top = wrap_top or len(opcodes) - 1
 
     current_state = initial_state if initial_state else State()
+    irq_flags_clock = current_state.clock
     stalled = False
 
-    while not stop_when(opcodes[current_state.program_counter], current_state):
+    while not stop_when(_next_opcode(opcodes, current_state), current_state):
         previous_state = current_state
 
         if input_source:
@@ -168,7 +183,16 @@ def emulate(
                 pin_values=masked_values | masked_input,
             )
 
-        opcode = opcodes[current_state.program_counter]
+        if irq_source:
+            # Catch up with the delay cycles, if any, since the flags may have changed meanwhile
+            for clock in range(irq_flags_clock, current_state.clock + 1):
+                irq_flags = irq_source(replace(current_state, clock=clock)) & 0xFF
+                current_state = replace(current_state, irq_flags=irq_flags)
+
+            irq_flags_clock = current_state.clock + 1
+
+        opcode = _next_opcode(opcodes, current_state)
+        waiting_for_irq = current_state.irq_wait_opcode is not None
 
         (side_set_value, delay_value) = _extract_delay_and_side_set_from_opcode(
             opcode, side_set_count
@@ -233,17 +257,28 @@ def emulate(
             )
 
         if not stalled:
-            current_state = _advance_program_counter(
-                emulation, condition_met, wrap_target, wrap_top, current_state
-            )
+            # IRQ WAIT advances the program counter before it starts to wait
+            if not waiting_for_irq:
+                current_state = _advance_program_counter(
+                    emulation, condition_met, wrap_target, wrap_top, current_state
+                )
 
-            current_state = _apply_delay_value(
-                instruction, condition_met, delay_value, current_state
-            )
+            # Its delay cycles take place afterwards
+            if current_state.irq_wait_opcode is None:
+                current_state = _apply_delay_value(
+                    instruction, condition_met, delay_value, current_state
+                )
 
         current_state = replace(current_state, clock=current_state.clock + 1)
 
         yield (previous_state, current_state)
+
+
+def _next_opcode(opcodes: List[int], state: State) -> int:
+    if state.irq_wait_opcode is not None:
+        return state.irq_wait_opcode
+
+    return opcodes[state.program_counter]
 
 
 def _normalize_input_source(logger: logging.Logger, input_source: Callable):
