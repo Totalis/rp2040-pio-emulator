@@ -49,6 +49,8 @@ def emulate(
     set_count: int = 5,
     side_set_base: int = 0,
     side_set_count: int = 0,
+    side_set_opt: bool = False,
+    side_set_pindirs: bool = False,
     jmp_pin: int = 0,
     wrap_target: int = 0,
     wrap_top: int = 0,
@@ -89,7 +91,13 @@ def emulate(
     side_set_base : int, optional
         First pin to use for the side-set.
     side_set_count : int, optional
-        Number of consecutive pins to include within the side-set.
+        Number of consecutive pins to include within the side-set. This does not include the bit that
+        enables the side-set when side_set_opt is True.
+    side_set_opt : bool, optional
+        Only perform the side-set for instructions that enable it when True. This uses one more of the
+        bits that are otherwise available for delay cycles.
+    side_set_pindirs : bool, optional
+        Apply the side-set to the pin directions when True and to the pin values when False.
     jmp_pin : int, optional
         Pin that determines the branch taken by JMP PIN instructions.
     wrap_target : int, optional
@@ -127,6 +135,11 @@ def emulate(
     if set_count < 0 or set_count > 5:
         raise ValueError("emulate() invalid value for keyword argument: 'set_count'")
 
+    if side_set_count < 0 or side_set_count > (4 if side_set_opt else 5):
+        raise ValueError(
+            "emulate() invalid value for keyword argument: 'side_set_count'"
+        )
+
     if stop_when is None:
         raise ValueError("emulate() missing value for keyword argument: 'stop_when'")
 
@@ -140,7 +153,7 @@ def emulate(
         ShiftRegister.shift_right if shift_osr_right else ShiftRegister.shift_left
     )
 
-    new_instruction_decoder = NewInstructionDecoder(side_set_count)
+    new_instruction_decoder = NewInstructionDecoder(side_set_count, side_set_opt)
 
     old_instruction_decoder = InstructionDecoder(
         shift_isr_method,
@@ -171,7 +184,7 @@ def emulate(
         opcode = opcodes[current_state.program_counter]
 
         (side_set_value, delay_value) = _extract_delay_and_side_set_from_opcode(
-            opcode, side_set_count
+            opcode, side_set_count, side_set_opt
         )
 
         instruction = new_instruction_decoder.decode(opcode)
@@ -227,8 +240,13 @@ def emulate(
         )
 
         # TODO: Check that the following still applies when an instruction is stalled
-        if side_set_count > 0:
-            current_state = _apply_side_set_to_pin_values(
+        if side_set_count > 0 and side_set_value is not None:
+            apply_side_set = (
+                _apply_side_set_to_pin_directions
+                if side_set_pindirs
+                else _apply_side_set_to_pin_values
+            )
+            current_state = apply_side_set(
                 current_state, side_set_base, side_set_count, side_set_value
             )
 
@@ -355,13 +373,32 @@ def _apply_side_effects(
 
 
 def _extract_delay_and_side_set_from_opcode(
-    opcode: int, side_set_count: int
-) -> Tuple[int, int]:
+    opcode: int, side_set_count: int, side_set_opt: bool
+) -> Tuple[int | None, int]:
     combined_values = (opcode >> 8) & 0x1F
-    bits_for_delay = 5 - side_set_count
-    delay_mask = (1 << bits_for_delay) - 1
+    bits_for_delay = 5 - side_set_count - int(side_set_opt)
+    delay_value = combined_values & ((1 << bits_for_delay) - 1)
+    side_set_value = combined_values >> bits_for_delay
 
-    return (combined_values >> bits_for_delay, combined_values & delay_mask)
+    if side_set_opt:
+        # The most significant bit enables the side-set. Please refer to the Side-set section
+        # (3.5.1) within the RP2040 Datasheet for more details.
+        enabled = side_set_value >> side_set_count
+        side_set_value &= (1 << side_set_count) - 1
+
+        if not enabled:
+            return (None, delay_value)
+
+    return (side_set_value, delay_value)
+
+
+def _apply_side_set_to_pin_directions(
+    state: State, pin_base: int, pin_count: int, pin_directions: int
+) -> State:
+    new_pin_directions = update_bits_32(
+        state.pin_directions, pin_directions, pin_base, pin_count
+    )
+    return replace(state, pin_directions=new_pin_directions)
 
 
 def _apply_side_set_to_pin_values(

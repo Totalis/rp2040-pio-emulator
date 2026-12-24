@@ -3,6 +3,7 @@
 ## Unreleased Version
 
 ### Added
+- Support for optional side-set and for side-set of the pin directions through `side_set_opt` and `side_set_pindirs`.
 - Python 3.15 to the CI build matrix.
 
 ### Changed

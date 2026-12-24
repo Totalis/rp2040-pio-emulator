@@ -15,3 +15,7 @@ use for the side-set when you initialise the emulator as shown below.
 ```python
 generator = emulate(opcodes, stop_when=stop_condition, side_set_base=0, side_set_count=2)
 ```
+
+Programs that use `.side_set 2 opt` need `side_set_opt=True` as well, since their opcodes have one more
+bit that enables the side-set. Do not include that bit in `side_set_count`. Likewise, programs that use
+`.side_set 2 pindirs` need `side_set_pindirs=True`.

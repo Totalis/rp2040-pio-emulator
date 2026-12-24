@@ -253,3 +253,26 @@ def test_decoding_of_wait_instruction(
         delay_cycles=expected_delay_cycles,
         side_set_value=expected_side_set_value,
     )
+
+
+@pytest.mark.parametrize(
+    "opcode, side_set_count, expected_delay_cycles, expected_side_set_value",
+    [
+        pytest.param(0x0F00, 1, 7, None, id="jmp 0 [7] with unused side-set bit"),
+        pytest.param(0x1300, 1, 3, 0, id="jmp 0 side 0 [3]"),
+        pytest.param(0x1900, 2, 1, 2, id="jmp 0 side 0b10 [1]"),
+        pytest.param(0x1F00, 4, 0, 15, id="jmp 0 side 0b1111"),
+        pytest.param(0x1F00, 0, 15, 0, id="jmp 0 [15] without side-set pins"),
+    ],
+)
+def test_optional_side_set(
+    opcode: int,
+    side_set_count: int,
+    expected_delay_cycles: int,
+    expected_side_set_value: int | None,
+):
+    decoded = InstructionDecoder(side_set_count, side_set_opt=True).decode(opcode)
+
+    assert decoded is not None
+    assert decoded.delay_cycles == expected_delay_cycles
+    assert decoded.side_set_value == expected_side_set_value
