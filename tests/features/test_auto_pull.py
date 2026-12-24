@@ -142,3 +142,53 @@ def test_auto_pull(opcode: int, initial_state: State, expected_state: State):
     )
 
     assert new_state == expected_state
+
+
+@pytest.mark.parametrize(
+    "opcode, pull_threshold, expected_levels",
+    [
+        pytest.param(0x6068, 8, [3, 2, 1, 0, 0, 0], id="threshold reached exactly"),
+        pytest.param(0x6068, 4, [4, 3, 3, 2, 2, 1], id="threshold exceeded"),
+        pytest.param(0x6060, 32, [3, 2, 1, 0, 0, 0], id="entire register"),
+        pytest.param(0x6070, 32, [4, 3, 3, 2, 2, 1], id="threshold reached in two"),
+    ],
+)
+def test_refill_is_postponed_when_out_exceeds_threshold(
+    opcode, pull_threshold, expected_levels
+):
+    """The expected values were measured on a RP2040."""
+
+    initial_state = State(
+        transmit_fifo=deque([1, 2, 3, 4]),
+        output_shift_register=ShiftRegister(0xFFFF_FFFF, 0),
+    )
+
+    levels = [
+        len(state.transmit_fifo)
+        for _, state in emulate(
+            [opcode],  # out null
+            stop_when=clock_cycles_reached(6),
+            initial_state=initial_state,
+            auto_pull=True,
+            pull_threshold=pull_threshold,
+        )
+    ]
+
+    assert levels == expected_levels
+
+
+@pytest.mark.parametrize("delay_cycles, expected_level", [(0, 1), (1, 0), (2, 0)])
+def test_postponed_refill_takes_place_during_delay_cycles(delay_cycles, expected_level):
+    _, state = next(
+        emulate(
+            [0x6068 | (delay_cycles << 8)],  # out null, 8
+            stop_when=lambda _, state: False,
+            initial_state=State(
+                transmit_fifo=deque([1]), output_shift_register=ShiftRegister(0, 0)
+            ),
+            auto_pull=True,
+            pull_threshold=4,
+        )
+    )
+
+    assert len(state.transmit_fifo) == expected_level

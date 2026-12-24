@@ -7,6 +7,7 @@
 
 ### Changed
 - Fixed auto-pull only refilling the OSR during `OUT` instructions - it now gets refilled on any clock cycle.
+- Fixed auto-pull refilling the OSR one clock cycle too early when `OUT` shifts out more bits than needed to reach the pull threshold.
 - Fixed `PULL` discarding the contents of a full OSR when auto-pull is enabled - it now does nothing.
 - Updated dependencies used for development.
 

@@ -226,13 +226,23 @@ def emulate(
             else:
                 stalled = True
 
+        # An 'OUT' only refills the OSR within the same clock cycle upon reaching the threshold
+        # exactly. The refill takes place on the next clock cycle when it shifts out more than that.
+        # This was measured on the RP2040 and differs from the pseudocode in its datasheet.
+        refill_postponed = (
+            isinstance(instruction, OutInstruction)
+            and not stalled
+            and delay_value == 0
+            and current_state.output_shift_register.counter > pull_threshold
+        )
+
         current_state = _apply_side_effects(
             instruction,
             opcode,
             current_state,
             auto_push,
             push_threshold,
-            auto_pull,
+            auto_pull and not refill_postponed,
             pull_threshold,
         )
 
