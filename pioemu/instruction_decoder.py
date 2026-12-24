@@ -104,6 +104,7 @@ class InstructionDecoder:
         state_machine: int = 0,
         status_sel: int = 0,
         status_n: int = 0,
+        receive_fifo_depth: int = 4,
     ):
         """
         Parameters
@@ -138,6 +139,8 @@ class InstructionDecoder:
             FIFO to use for MOV (from STATUS) instructions: 0 for transmit and 1 for receive.
         status_n : int
             Number of words that the above FIFO is compared with.
+        receive_fifo_depth : int
+            Number of words that fit in the receive FIFO.
         """
 
         self.shift_isr_method = shift_isr_method
@@ -152,6 +155,7 @@ class InstructionDecoder:
         self.osr_empty_condition = partial(output_shift_register_empty, pull_threshold)
         self.isr_full_condition = partial(input_shift_register_full, push_threshold)
         self.state_machine = state_machine
+        self.receive_fifo_depth = receive_fifo_depth
 
         self.decoding_functions: List[Callable[[int], Optional[Emulation]]] = [
             lambda _: None,
@@ -429,7 +433,10 @@ class InstructionDecoder:
 
         return Emulation(
             condition,
-            push_blocking if instruction.block else push_nonblocking,
+            partial(
+                push_blocking if instruction.block else push_nonblocking,
+                fifo_depth=self.receive_fifo_depth,
+            ),
             ProgramCounterAdvance.ALWAYS,
             instruction,
         )

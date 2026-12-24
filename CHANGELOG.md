@@ -6,6 +6,7 @@
 - Support for the `IRQ` instruction and the `IRQ` source of `WAIT` instructions.
 - Support for optional side-set and for side-set of the pin directions through `side_set_opt` and `side_set_pindirs`.
 - Support for the `STATUS` source in `MOV` instructions through `status_sel` and `status_n`.
+- Support for joining the FIFOs through `fifo_join_tx` and `fifo_join_rx`.
 - Python 3.15 to the CI build matrix.
 - Pin mapping support for IN, MOV and WAIT instructions through `in_base`.
 - Support for the `EXEC` destination in `OUT` and `MOV` instructions.
