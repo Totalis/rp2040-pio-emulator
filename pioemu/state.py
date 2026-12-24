@@ -34,3 +34,6 @@ class State:
     )
     x_register: int = 0
     y_register: int = 0
+    # Values written to the pins, including those that are inputs. Only kept apart from the values
+    # present on the pins (pin_values) when there is an input_source.
+    output_values: int | None = None

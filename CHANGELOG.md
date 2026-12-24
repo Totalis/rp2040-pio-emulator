@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed values written to a pin being lost while it is an input and an `input_source` is used - they now appear when the pin becomes an output.
 - Updated dependencies used for development.
 
 ### Removed
