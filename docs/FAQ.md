@@ -34,12 +34,14 @@ def incoming_signals(clock: int) -> int:
 ## Why does my program see inputs sooner than it does on the hardware?
 
 By default, instructions see the values present on the GPIO pins immediately.
-The hardware passes them through a synchronizer, which takes two clock cycles,
-and a program sees its own outputs after four. Set the `input_delay` parameter of
+The hardware passes them through a synchronizer and a register, which takes three
+clock cycles, and a program sees its own outputs after four. `JMP PIN` and
+`WAIT GPIO` see both one clock cycle sooner. Set the `input_delay` parameter of
 `emulate()` to `True` to include these delays.
 
 Setting a bit within the `input_sync_bypass` parameter bypasses the synchronizer
-of the corresponding GPIO pin, like the `INPUT_SYNC_BYPASS` register.
+of the corresponding GPIO pin, like the `INPUT_SYNC_BYPASS` register. This
+shortens the delays by two clock cycles.
 
 ```python
 from pioemu import emulate
@@ -54,9 +56,9 @@ for before, after in emulate(
     input_source=incoming_signals,
     input_delay=True,
     shift_isr_right=False,
-    stop_when=lambda _, state: state.clock > 6,
+    stop_when=lambda _, state: state.clock > 7,
 ):
-    print(f"[{before.clock}] {after.input_shift_register.contents:b}")  # 1 from cycle 5
+    print(f"[{before.clock}] {after.input_shift_register.contents:b}")  # 1 from cycle 6
 ```
 
 The state machine is assumed to run at the system clock frequency, as clock

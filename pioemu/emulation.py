@@ -102,7 +102,8 @@ def emulate(
         Pin that determines the branch taken by JMP PIN instructions.
     input_delay : bool, optional
         Delay when instructions see the values present on the GPIO pins, as the hardware does, when
-        True. This is two clock cycles for incoming signals and four for the program's own outputs.
+        True. This is three clock cycles for incoming signals and four for the program's own outputs,
+        or one fewer for JMP PIN and WAIT GPIO.
         The input_source, if any, gets invoked for earlier clock cycles too.
     input_sync_bypass : int, optional
         Bit mask of the GPIO pins with bypassed input synchronizers, which shortens the above delays
