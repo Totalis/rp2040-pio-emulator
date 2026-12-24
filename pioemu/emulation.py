@@ -38,6 +38,7 @@ def emulate(
     stop_when: Callable[[int, State], bool],
     initial_state: State | None = None,
     input_source: Callable[[State], int] | Callable[[int], int] | None = None,
+    irq_source: Callable[[State], int] | None = None,
     auto_pull: bool = False,
     auto_push: bool = False,
     pull_threshold: int = 32,
@@ -54,6 +55,7 @@ def emulate(
     jmp_pin: int = 0,
     input_delay: bool = False,
     input_sync_bypass: int = 0,
+    state_machine: int = 0,
     wrap_target: int = 0,
     wrap_top: int | None = None,
 ) -> Generator[Tuple[State, State], None, None]:
@@ -70,6 +72,10 @@ def emulate(
         Initial values to use.
     input_source : Callable, optional
         Invoked before each instruction to obtain the values currently present on the GPIO pins.
+    irq_source : Callable, optional
+        Invoked for each clock cycle, including delay cycles, to obtain the current IRQ flags. The
+        given State has the flags as left by the program, which can be returned with some of them set
+        or cleared to act on behalf of the processor or another state machine.
     auto_pull : bool, optional
         Automatically refill the Output Shift Reigster (OSR) from its associated FIFO when True.
     auto_push : bool, optional
@@ -108,6 +114,8 @@ def emulate(
     input_sync_bypass : int, optional
         Bit mask of the GPIO pins with bypassed input synchronizers, which shortens the above delays
         by two clock cycles. Only used when input_delay is True.
+    state_machine : int, optional
+        Number of the state machine, which is used by IRQ and WAIT IRQ instructions with REL.
     wrap_target : int, optional
         Program counter value to wrap to when the program counter reaches the wrap_top value.
     wrap_top : int, optional
@@ -151,6 +159,11 @@ def emulate(
             "emulate() invalid value for keyword argument: 'input_sync_bypass'"
         )
 
+    if state_machine < 0 or state_machine > 3:
+        raise ValueError(
+            "emulate() invalid value for keyword argument: 'state_machine'"
+        )
+
     if stop_when is None:
         raise ValueError("emulate() missing value for keyword argument: 'stop_when'")
 
@@ -186,11 +199,13 @@ def emulate(
         pull_threshold,
         push_threshold,
         observe_pins=input_synchronizer.observe if input_synchronizer else None,
+        state_machine=state_machine,
     )
 
     if wrap_top is None:
         wrap_top = len(opcodes) - 1
 
+    irq_flags_clock = current_state.clock
     stalled = False
 
     while not stop_when(_next_opcode(opcodes, current_state), current_state):
@@ -208,7 +223,16 @@ def emulate(
                 replace(current_state, pin_values=input_source(current_state))
             )
 
+        if irq_source:
+            # Catch up with the delay cycles, if any, since the flags may have changed meanwhile
+            for clock in range(irq_flags_clock, current_state.clock + 1):
+                irq_flags = irq_source(replace(current_state, clock=clock)) & 0xFF
+                current_state = replace(current_state, irq_flags=irq_flags)
+
+            irq_flags_clock = current_state.clock + 1
+
         opcode = _next_opcode(opcodes, current_state)
+        waiting_for_irq = current_state.irq_wait_opcode is not None
 
         # Take the instruction supplied by OUT EXEC or MOV EXEC, if any. Please refer to the Forced
         # and EXEC'd Instructions section (3.5.7) within the RP2040 Datasheet for more details.
@@ -306,8 +330,9 @@ def emulate(
             if exec_opcode is not None:
                 current_state = replace(current_state, exec_opcode=exec_opcode)
         else:
-            # The program counter does not advance for supplied instructions
-            if exec_opcode is None:
+            # The program counter does not advance for supplied instructions. IRQ WAIT advances it
+            # before it starts to wait.
+            if exec_opcode is None and not waiting_for_irq:
                 current_state = _advance_program_counter(
                     emulation, condition_met, wrap_target, wrap_top, current_state
                 )
@@ -315,7 +340,9 @@ def emulate(
             # This includes the delay cycles of OUT EXEC and MOV EXEC, which take place before the
             # supplied instruction gets executed. The RP2040 Datasheet states that they are ignored
             # but this was found not to be the case when measured on the hardware.
-            current_state = _apply_delay_value(delay_value, current_state)
+            # Those of IRQ WAIT take place once it has finished waiting.
+            if current_state.irq_wait_opcode is None:
+                current_state = _apply_delay_value(delay_value, current_state)
 
         current_state = replace(current_state, clock=current_state.clock + 1)
 
@@ -326,6 +353,9 @@ def emulate(
 
 
 def _next_opcode(opcodes: List[int], state: State) -> int:
+    if state.irq_wait_opcode is not None:
+        return state.irq_wait_opcode
+
     if state.exec_opcode is not None:
         return state.exec_opcode
 

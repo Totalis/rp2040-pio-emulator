@@ -39,3 +39,6 @@ class State:
     # Values written to the pins, including those that are inputs. Only kept apart from the values
     # present on the pins (pin_values) when there is an input_source.
     output_values: int | None = None
+    irq_flags: int = 0
+    # IRQ WAIT instruction that has set its flag and is waiting for it to be cleared
+    irq_wait_opcode: int | None = None

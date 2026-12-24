@@ -38,6 +38,14 @@ class InInstruction(Instruction):
 
 
 @dataclass(frozen=True, kw_only=True)
+class IrqInstruction(Instruction):
+    index: int
+    relative: bool
+    clear: bool
+    wait: bool
+
+
+@dataclass(frozen=True, kw_only=True)
 class JmpInstruction(Instruction):
     target_address: int
     condition: int  # TODO: Use an enumeration instead of an integer?

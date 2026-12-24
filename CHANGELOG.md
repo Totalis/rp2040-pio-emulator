@@ -3,6 +3,7 @@
 ## Unreleased Version
 
 ### Added
+- Support for the `IRQ` instruction and the `IRQ` source of `WAIT` instructions.
 - Python 3.15 to the CI build matrix.
 - Pin mapping support for IN, MOV and WAIT instructions through `in_base`.
 - Support for the `EXEC` destination in `OUT` and `MOV` instructions.
