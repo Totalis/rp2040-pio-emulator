@@ -29,14 +29,16 @@ class InstructionDecoder:
     Decodes state-machine opcodes into higher-level representations.
     """
 
-    def __init__(self, side_set_count: int = 0):
+    def __init__(self, side_set_count: int = 0, side_set_opt: bool = False):
         """
         Parameters
         ----------
         side_set_count (int): Number of bits of side-set information encoded into opcodes.
+        side_set_opt (bool): Opcodes have an additional bit that enables the side-set when True.
         """
         self.side_set_count = side_set_count
-        self.bits_for_delay = 5 - self.side_set_count
+        self.side_set_opt = side_set_opt
+        self.bits_for_delay = 5 - self.side_set_count - int(self.side_set_opt)
         self.delay_cycles_mask = (1 << self.bits_for_delay) - 1
 
     def decode(self, opcode: int) -> Optional[Instruction]:
@@ -171,5 +173,12 @@ class InstructionDecoder:
         delay_cycles_and_side_set = (opcode >> 8) & 0x1F
         delay_cycles = delay_cycles_and_side_set & self.delay_cycles_mask
         side_set_value = delay_cycles_and_side_set >> self.bits_for_delay
+
+        if self.side_set_opt:
+            enabled = side_set_value >> self.side_set_count
+            side_set_value &= (1 << self.side_set_count) - 1
+
+            if not enabled:
+                return (delay_cycles, None)
 
         return (delay_cycles, side_set_value)

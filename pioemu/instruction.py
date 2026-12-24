@@ -28,7 +28,7 @@ class ProgramCounterAdvance(Enum):
 class Instruction:
     opcode: int
     delay_cycles: int
-    side_set_value: int
+    side_set_value: int | None  # None when no side-set takes place
 
 
 @dataclass(frozen=True, kw_only=True)
