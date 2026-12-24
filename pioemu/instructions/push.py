@@ -18,8 +18,8 @@ from pioemu.state import State
 from pioemu.conditions import receive_fifo_full
 
 
-def push_blocking(state: State) -> State | None:
-    if receive_fifo_full(state):
+def push_blocking(state: State, fifo_depth: int = 4) -> State | None:
+    if receive_fifo_full(state, fifo_depth):
         return None  # Represents a stall
 
     return replace(
@@ -29,8 +29,8 @@ def push_blocking(state: State) -> State | None:
     )
 
 
-def push_nonblocking(state: State) -> State | None:
-    if receive_fifo_full(state):
+def push_nonblocking(state: State, fifo_depth: int = 4) -> State | None:
+    if receive_fifo_full(state, fifo_depth):
         return replace(state, input_shift_register=ShiftRegister(0, 0))
 
-    return push_blocking(state)
+    return push_blocking(state, fifo_depth)

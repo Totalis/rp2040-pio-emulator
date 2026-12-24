@@ -3,6 +3,7 @@
 ## Unreleased Version
 
 ### Added
+- Support for joining the FIFOs through `fifo_join_tx` and `fifo_join_rx`.
 - Python 3.15 to the CI build matrix.
 
 ### Changed

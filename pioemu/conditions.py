@@ -42,16 +42,16 @@ def transmit_fifo_empty(state: State) -> bool:
     return len(state.transmit_fifo) == 0
 
 
-def transmit_fifo_full(state: State) -> bool:
-    return len(state.transmit_fifo) == 4
+def transmit_fifo_full(state: State, fifo_depth: int = 4) -> bool:
+    return len(state.transmit_fifo) >= fifo_depth
 
 
 def receive_fifo_empty(state: State) -> bool:
     return len(state.receive_fifo) == 0
 
 
-def receive_fifo_full(state: State) -> bool:
-    return len(state.receive_fifo) == 4
+def receive_fifo_full(state: State, fifo_depth: int = 4) -> bool:
+    return len(state.receive_fifo) >= fifo_depth
 
 
 def x_register_equals_zero(state: State) -> bool:

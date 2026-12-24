@@ -41,6 +41,8 @@ def emulate(
     auto_push: bool = False,
     pull_threshold: int = 32,
     push_threshold: int = 32,
+    fifo_join_tx: bool = False,
+    fifo_join_rx: bool = False,
     shift_isr_right: bool = True,
     shift_osr_right: bool = True,
     out_base: int = 0,
@@ -74,6 +76,12 @@ def emulate(
         Number of bits shifted into Input Shift Register (ISR) before auto-push will take place.
     push_threshold : int, optional
         Number of bits shifted out of Output Shift Register (OSR) before auto-pull will take place.
+    fifo_join_tx : bool, optional
+        Join the FIFOs into one for transmit when True. This leaves no receive FIFO, so that
+        PUSH BLOCK and auto-push stall and PUSH NOBLOCK discards the data.
+    fifo_join_rx : bool, optional
+        Join the FIFOs into one for receive, which holds up to eight words, when True. This leaves no
+        transmit FIFO, so that PULL BLOCK and auto-pull stall.
     shift_isr_right : bool, optional
         Shift the Input Shift Reigster (ISR) to the right when True and to the left when False.
     shift_osr_right : bool, optional
@@ -140,6 +148,15 @@ def emulate(
         ShiftRegister.shift_right if shift_osr_right else ShiftRegister.shift_left
     )
 
+    # Joining the FIFOs gives all of the storage to one of them. Please refer to the FIFO Joining
+    # section (3.5.3) within the RP2040 Datasheet for more details.
+    if fifo_join_tx:
+        receive_fifo_depth = 0
+    elif fifo_join_rx:
+        receive_fifo_depth = 8
+    else:
+        receive_fifo_depth = 4
+
     new_instruction_decoder = NewInstructionDecoder(side_set_count)
 
     old_instruction_decoder = InstructionDecoder(
@@ -150,11 +167,25 @@ def emulate(
         set_base,
         set_count,
         jmp_pin,
+        receive_fifo_depth=receive_fifo_depth,
     )
 
     wrap_top = wrap_top or len(opcodes) - 1
 
     current_state = initial_state if initial_state else State()
+
+    if fifo_join_tx and current_state.receive_fifo:
+        raise ValueError(
+            "emulate() initial_state has a receive_fifo with contents, which requires"
+            " 'fifo_join_tx' to be False"
+        )
+
+    if fifo_join_rx and current_state.transmit_fifo:
+        raise ValueError(
+            "emulate() initial_state has a transmit_fifo with contents, which requires"
+            " 'fifo_join_rx' to be False"
+        )
+
     stalled = False
 
     while not stop_when(opcodes[current_state.program_counter], current_state):
@@ -194,7 +225,7 @@ def emulate(
                 isinstance(instruction, InInstruction)
                 and auto_push
                 and current_state.input_shift_register.counter >= push_threshold
-                and len(current_state.receive_fifo) >= 4
+                and len(current_state.receive_fifo) >= receive_fifo_depth
             ):
                 new_state = None
 
@@ -224,6 +255,7 @@ def emulate(
             push_threshold,
             auto_pull,
             pull_threshold,
+            receive_fifo_depth,
         )
 
         # TODO: Check that the following still applies when an instruction is stalled
@@ -316,12 +348,13 @@ def _apply_side_effects(
     push_threshold: int,
     auto_pull: bool,
     pull_threshold: int,
+    receive_fifo_depth: int,
 ) -> State:
     if (
         isinstance(instruction, InInstruction)
         and auto_push
         and state.input_shift_register.counter >= push_threshold
-        and len(state.receive_fifo) < 4
+        and len(state.receive_fifo) < receive_fifo_depth
     ):
         new_receive_fifo = state.receive_fifo.copy()
         new_receive_fifo.append(state.input_shift_register.contents)

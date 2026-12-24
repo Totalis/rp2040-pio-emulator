@@ -84,6 +84,7 @@ class InstructionDecoder:
         set_base: int,
         set_count: int,
         jmp_pin: int,
+        receive_fifo_depth: int = 4,
     ):
         """
         Parameters
@@ -102,6 +103,8 @@ class InstructionDecoder:
             Number of consecutive pins to write for SET instructions.
         jmp_pin : int
             Pin that determines the branch taken by JMP PIN instructions.
+        receive_fifo_depth : int
+            Number of words that fit in the receive FIFO.
         """
 
         self.shift_isr_method = shift_isr_method
@@ -110,6 +113,7 @@ class InstructionDecoder:
         self.out_count = out_count
         self.set_base = set_base
         self.set_count = set_count
+        self.receive_fifo_depth = receive_fifo_depth
 
         self.decoding_functions: List[Callable[[int], Optional[Emulation]]] = [
             lambda _: None,
@@ -351,13 +355,15 @@ class InstructionDecoder:
             instruction,
         )
 
-    @staticmethod
-    def _decode_push(instruction: PushInstruction) -> Emulation:
+    def _decode_push(self, instruction: PushInstruction) -> Emulation:
         condition = input_shift_register_full if instruction.if_full else always
 
         return Emulation(
             condition,
-            push_blocking if instruction.block else push_nonblocking,
+            partial(
+                push_blocking if instruction.block else push_nonblocking,
+                fifo_depth=self.receive_fifo_depth,
+            ),
             ProgramCounterAdvance.ALWAYS,
             instruction,
         )
