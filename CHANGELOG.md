@@ -13,6 +13,7 @@
 - Fixed delay cycles being skipped when `PULL IFEMPTY` or `PUSH IFFULL` has nothing to do.
 - Fixed corruption of data by auto-push when the RX FIFO is full - `IN` now stalls upon reaching the push threshold.
 - Fixed auto-pull only refilling the OSR during `OUT` instructions - it now gets refilled on any clock cycle.
+- Fixed auto-pull refilling the OSR one clock cycle too early when `OUT` shifts out more bits than needed to reach the pull threshold.
 - Fixed `PULL` discarding the contents of a full OSR when auto-pull is enabled - it now does nothing.
 - Fixed `JMP !OSRE`, `PULL IFEMPTY` and `PUSH IFFULL` ignoring the pull and push thresholds.
 - Fixed `MOV` instructions ignoring the bit-reverse operation.
