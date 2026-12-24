@@ -3,6 +3,7 @@
 ## Unreleased Version
 
 ### Added
+- Support for the `STATUS` source in `MOV` instructions through `status_sel` and `status_n`.
 - Python 3.15 to the CI build matrix.
 
 ### Changed

@@ -50,6 +50,8 @@ def emulate(
     side_set_base: int = 0,
     side_set_count: int = 0,
     jmp_pin: int = 0,
+    status_sel: int = 0,
+    status_n: int = 0,
     wrap_target: int = 0,
     wrap_top: int = 0,
 ) -> Generator[Tuple[State, State], None, None]:
@@ -92,6 +94,11 @@ def emulate(
         Number of consecutive pins to include within the side-set.
     jmp_pin : int, optional
         Pin that determines the branch taken by JMP PIN instructions.
+    status_sel : int, optional
+        FIFO that determines the STATUS source of MOV instructions: 0 for transmit and 1 for receive.
+    status_n : int, optional
+        The STATUS source of MOV instructions is all ones when the FIFO selected by status_sel has
+        fewer words than this, otherwise it is zero.
     wrap_target : int, optional
         Program counter value to wrap to when the program counter reaches the wrap_top value.
     wrap_top : int, optional
@@ -127,6 +134,12 @@ def emulate(
     if set_count < 0 or set_count > 5:
         raise ValueError("emulate() invalid value for keyword argument: 'set_count'")
 
+    if status_sel < 0 or status_sel > 1:
+        raise ValueError("emulate() invalid value for keyword argument: 'status_sel'")
+
+    if status_n < 0 or status_n > 15:
+        raise ValueError("emulate() invalid value for keyword argument: 'status_n'")
+
     if stop_when is None:
         raise ValueError("emulate() missing value for keyword argument: 'stop_when'")
 
@@ -150,6 +163,8 @@ def emulate(
         set_base,
         set_count,
         jmp_pin,
+        status_sel=status_sel,
+        status_n=status_n,
     )
 
     wrap_top = wrap_top or len(opcodes) - 1
