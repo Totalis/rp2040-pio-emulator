@@ -29,6 +29,7 @@
 - Fixed pin-sets for `OUT`, `SET` and side-set not wrapping after GPIO 31.
 - Fixed values written to a pin being lost while it is an input and an `input_source` is used - they now appear when the pin becomes an output.
 - Fixed programs running past the last address (31) instead of continuing from the first one.
+- Fixed `WAIT` instructions with the reserved source waiting for a GPIO pin - they now continue immediately.
 - Updated dependencies used for development.
 
 ### Removed

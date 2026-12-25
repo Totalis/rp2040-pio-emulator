@@ -495,7 +495,10 @@ class InstructionDecoder:
         else:
             pin_number = instruction.index
 
-        if instruction.polarity:
+        if instruction.source == 3:
+            # Reserved according to the datasheet. The RP2040 does not wait at all.
+            condition = always
+        elif instruction.polarity:
             condition = partial(gpio_high, pin_number)
         else:
             condition = partial(gpio_low, pin_number)
