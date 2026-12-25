@@ -63,6 +63,7 @@ def emulate(
     state_machine: int = 0,
     status_sel: int = 0,
     status_n: int = 0,
+    slow_clock: bool = False,
     wrap_target: int = 0,
     wrap_top: int | None = None,
 ) -> Generator[Tuple[State, State], None, None]:
@@ -130,6 +131,7 @@ def emulate(
         True. This is three clock cycles for incoming signals and four for the program's own outputs,
         or one fewer for JMP PIN and WAIT GPIO.
         The input_source, if any, gets invoked for earlier clock cycles too.
+        These are the delays with a clock divider of one, so do not use this with slow_clock.
     input_sync_bypass : int, optional
         Bit mask of the GPIO pins with bypassed input synchronizers, which shortens the above delays
         by two clock cycles. Only used when input_delay is True.
@@ -140,6 +142,10 @@ def emulate(
     status_n : int, optional
         The STATUS source of MOV instructions is all ones when the FIFO selected by status_sel has
         fewer words than this, otherwise it is zero.
+    slow_clock : bool, optional
+        Emulate a state machine with a clock divider of two or more when True, or of one when False.
+        IRQ WAIT ends one clock cycle sooner with the former. Clock cycles are those of the state
+        machine in both cases.
     wrap_target : int, optional
         Program counter value to wrap to when the program counter reaches the wrap_top value.
     wrap_top : int, optional
@@ -289,6 +295,29 @@ def emulate(
                 current_state = replace(current_state, irq_flags=irq_flags)
 
             irq_flags_clock = current_state.clock + 1
+
+        # The hardware leaves the waiting state of IRQ WAIT one system clock cycle after the flag has
+        # been cleared. That takes up a whole cycle of the state machine, unless it has a slower clock.
+        if slow_clock and old_instruction_decoder.irq_wait_finished(current_state):
+            _, delay_value = _extract_delay_and_side_set_from_opcode(
+                _next_opcode(opcodes, current_state), side_set_count, side_set_opt
+            )
+            current_state = replace(current_state, irq_wait_opcode=None)
+            stalled = False
+
+            if delay_value > 0:
+                current_state = replace(
+                    current_state, clock=current_state.clock + delay_value
+                )
+
+                if input_synchronizer:
+                    input_synchronizer.record(previous_state.clock + 1, current_state)
+
+                yield (previous_state, current_state)
+                continue
+
+            if stop_when(_next_opcode(opcodes, current_state), current_state):
+                return
 
         opcode = _next_opcode(opcodes, current_state)
         waiting_for_irq = current_state.irq_wait_opcode is not None

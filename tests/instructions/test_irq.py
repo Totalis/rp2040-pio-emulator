@@ -200,3 +200,69 @@ def test_resuming_while_waiting():
     states = run([IRQ_WAIT], 5, state, irq_source=cleared_from(3))
 
     assert [state.program_counter for state in states] == [1, 2]
+
+
+def test_irq_wait_ends_sooner_with_slow_clock():
+    states = run([IRQ_WAIT], 6, irq_source=cleared_from(4), slow_clock=True)
+
+    assert [state.program_counter for state in states] == [1, 1, 1, 1, 2, 3]
+    assert [state.irq_flags for state in states] == [1, 1, 1, 1, 0, 0]
+
+
+def test_irq_wait_with_relative_index_and_slow_clock():
+    states = run(
+        [IRQ_WAIT | REL | 1],
+        5,
+        State(irq_flags=0b0010),
+        irq_source=cleared_from(3, 0b1000),
+        state_machine=2,
+        slow_clock=True,
+    )
+
+    assert [state.program_counter for state in states] == [1, 1, 1, 2, 3]
+
+
+def test_delay_of_irq_wait_with_slow_clock():
+    states = run([IRQ_WAIT | 0x0300], 7, irq_source=cleared_from(3), slow_clock=True)
+
+    assert [state.clock for state in states] == [1, 2, 3, 6, 7]
+    assert [state.program_counter for state in states] == [1, 1, 1, 1, 2]
+
+
+def test_side_set_of_next_instruction_with_slow_clock():
+    # irq wait 0 side 1 and nop side 0
+    states = run(
+        [IRQ_WAIT | 0x1000],
+        3,
+        irq_source=cleared_from(2),
+        side_set_count=1,
+        slow_clock=True,
+    )
+
+    assert [state.pin_values for state in states] == [1, 1, 0]
+
+
+def test_stop_condition_sees_instruction_after_irq_wait_with_slow_clock():
+    states = [
+        state
+        for _, state in emulate(
+            [IRQ_WAIT, IRQ_SET | 5],
+            stop_when=lambda opcode, state: opcode == IRQ_SET | 5 or state.clock > 9,
+            irq_source=cleared_from(2),
+            slow_clock=True,
+        )
+    ]
+
+    assert [state.clock for state in states] == [1, 2]
+
+
+@pytest.mark.parametrize("opcode", [WAIT_1_IRQ, WAIT_0_IRQ, IRQ_SET, IRQ_CLEAR])
+def test_slow_clock_does_not_affect_other_instructions(opcode):
+    keywords = {
+        "irq_source": set_from(2, 1) if opcode == WAIT_1_IRQ else cleared_from(2)
+    }
+    initial_state = State(irq_flags=0 if opcode == WAIT_1_IRQ else 1)
+
+    assert run([opcode], 5, initial_state, slow_clock=True, **keywords) == run(
+        [opcode], 5, initial_state, **keywords
+    )

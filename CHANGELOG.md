@@ -4,6 +4,7 @@
 
 ### Added
 - Support for the `IRQ` instruction and the `IRQ` source of `WAIT` instructions.
+- Optional emulation of `IRQ WAIT` for state machines with a clock divider of two or more through `slow_clock`.
 - Support for optional side-set and for side-set of the pin directions through `side_set_opt` and `side_set_pindirs`.
 - Support for the `STATUS` source in `MOV` instructions through `status_sel` and `status_n`.
 - Support for joining the FIFOs through `fifo_join_tx` and `fifo_join_rx`.
