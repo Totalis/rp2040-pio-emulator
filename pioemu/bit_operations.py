@@ -32,3 +32,9 @@ def update_bits_32(value, new_value, bit_position=0, bit_count=32):
     new_bits |= new_bits >> 32
 
     return ((value & ~bit_mask) | new_bits) & 0xFFFF_FFFF
+
+
+def pin_mask_32(pin_base: int, pin_count: int) -> int:
+    """Returns the bit mask of consecutive pins, which wrap after GPIO 31."""
+
+    return update_bits_32(0, 0xFFFF_FFFF, pin_base, pin_count)

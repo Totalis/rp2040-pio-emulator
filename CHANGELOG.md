@@ -3,6 +3,7 @@
 ## Unreleased Version
 
 ### Added
+- `PioBlock` for emulating up to four state machines that share the GPIO pins and IRQ flags, including clock dividers.
 - Support for the `IRQ` instruction and the `IRQ` source of `WAIT` instructions.
 - Optional emulation of `IRQ WAIT` for state machines with a clock divider of two or more through `slow_clock`.
 - Optional emulation of each delay cycle as a separate step through `step_delays`.
