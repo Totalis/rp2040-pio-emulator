@@ -11,6 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from dataclasses import replace
+
 import pytest
 
 from pioemu import State
@@ -46,3 +48,23 @@ def test_wait_advances_when_condition_met(opcode: int, initial_state: State):
     )
 
     assert new_state.program_counter == 1
+
+
+@pytest.mark.parametrize("pin_values", [0, 0xFFFF_FFFF])
+@pytest.mark.parametrize(
+    "opcode",
+    [
+        pytest.param(0x2060, id="wait 0 (reserved source), 0"),
+        pytest.param(0x20E0, id="wait 1 (reserved source), 0"),
+        pytest.param(0x207F, id="wait 0 (reserved source), 31"),
+        pytest.param(0x20FF, id="wait 1 (reserved source), 31"),
+    ],
+)
+def test_wait_never_stalls_for_reserved_source(opcode: int, pin_values: int):
+    initial_state = State(pin_values=pin_values)
+
+    _, new_state = emulate_single_instruction(
+        opcode, initial_state=initial_state, advance_program_counter=True
+    )
+
+    assert new_state == replace(initial_state, clock=1, program_counter=1)

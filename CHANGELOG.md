@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed `WAIT` instructions with the reserved source waiting for a GPIO pin - they now continue immediately.
 - Updated dependencies used for development.
 
 ### Removed

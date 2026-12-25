@@ -364,7 +364,10 @@ class InstructionDecoder:
 
     @staticmethod
     def _decode_wait(instruction: WaitInstruction) -> Emulation:
-        if instruction.polarity:
+        if instruction.source == 3:
+            # Reserved according to the datasheet. The RP2040 does not wait at all.
+            condition = always
+        elif instruction.polarity:
             condition = partial(gpio_high, instruction.index)
         else:
             condition = partial(gpio_low, instruction.index)
