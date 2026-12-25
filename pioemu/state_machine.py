@@ -14,7 +14,7 @@
 from dataclasses import replace
 from typing import Callable, List, Optional, Tuple
 
-from .bit_operations import update_bits_32
+from .bit_operations import pin_mask_32, update_bits_32
 from .decoding.instruction_decoder import InstructionDecoder as NewInstructionDecoder
 from .input_synchronizer import InputSynchronizer
 from .instruction import (
@@ -30,6 +30,7 @@ from .primitive_operations import write_pin_values
 from .shift_register import ShiftRegister
 from .state import State
 from .state_machine_config import StateMachineConfig
+from .writes import NO_WRITES, Writes
 
 
 class StateMachine:
@@ -45,6 +46,8 @@ class StateMachine:
         The current state.
     stalled : bool
         Indicates if the last instruction stalled and thus gets executed again.
+    writes : Writes
+        What was written to the GPIO pins and IRQ flags during the last step.
     """
 
     def __init__(
@@ -76,6 +79,7 @@ class StateMachine:
 
         self.state = initial_state if initial_state else State()
         self.stalled = False
+        self.writes = NO_WRITES
 
         if config.fifo_join_tx and self.state.receive_fifo:
             raise ValueError(
@@ -97,6 +101,10 @@ class StateMachine:
         self._step_delays = step_delays
         self._wrap_top = (
             len(opcodes) - 1 if config.wrap_top is None else config.wrap_top
+        )
+
+        self._side_set_pins_mask = pin_mask_32(
+            config.side_set_base, config.side_set_count
         )
 
         # Clock cycle that the irq_source is to be invoked for next
@@ -212,6 +220,7 @@ class StateMachine:
 
         config = self._config
         current_state = self.state
+        self.writes = NO_WRITES
 
         if self._delay_only > 0:
             current_state = replace(
@@ -325,8 +334,17 @@ class StateMachine:
             config.receive_fifo_depth,
         )
 
-        # TODO: Check that the following still applies when an instruction is stalled
-        if config.side_set_count > 0 and side_set_value is not None:
+        # A stalled instruction repeats its side-set on each clock cycle, but IRQ WAIT does not while it
+        # is waiting. This only matters when the pins are also written by another state machine, and
+        # was measured on the RP2040.
+        side_set_applied = False
+
+        if (
+            config.side_set_count > 0
+            and side_set_value is not None
+            and not waiting_for_irq
+        ):
+            side_set_applied = True
             apply_side_set = (
                 _apply_side_set_to_pin_directions
                 if config.side_set_pindirs
@@ -340,6 +358,13 @@ class StateMachine:
             )
 
         current_state = _drive_output_pins(current_state)
+
+        self.writes = self._determine_writes(
+            emulation,
+            condition_met and not self.stalled and not waiting_for_irq,
+            side_set_applied,
+            current_state,
+        )
 
         if self.stalled:
             # Keep the supplied instruction, if any, until it completes
@@ -374,6 +399,38 @@ class StateMachine:
         self._finish_step(current_state)
 
         return True
+
+    def _determine_writes(
+        self,
+        emulation: Emulation,
+        executed: bool,
+        side_set_applied: bool,
+        new_state: State,
+    ) -> Writes:
+        pin_values_mask = emulation.pin_values_mask if executed else 0
+        pin_directions_mask = emulation.pin_directions_mask if executed else 0
+
+        if side_set_applied:
+            if self._config.side_set_pindirs:
+                pin_directions_mask |= self._side_set_pins_mask
+            else:
+                pin_values_mask |= self._side_set_pins_mask
+
+        # The side-set has already taken precedence over the instruction within the new state
+        pin_values = (
+            new_state.pin_values
+            if new_state.output_values is None
+            else new_state.output_values
+        )
+
+        return Writes(
+            pin_values_mask=pin_values_mask,
+            pin_values=pin_values & pin_values_mask,
+            pin_directions_mask=pin_directions_mask,
+            pin_directions=new_state.pin_directions & pin_directions_mask,
+            irq_flags_set=emulation.irq_flags_set if executed else 0,
+            irq_flags_cleared=emulation.irq_flags_cleared if executed else 0,
+        )
 
     def _finish_step(self, new_state: State) -> None:
         if self._input_synchronizer:

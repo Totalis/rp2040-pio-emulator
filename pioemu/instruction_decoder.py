@@ -14,7 +14,7 @@
 from functools import partial
 from typing import Callable, List, Optional, Tuple, TypeVar
 
-from .bit_operations import reverse_bits_32
+from .bit_operations import pin_mask_32, reverse_bits_32
 from .conditions import (
     always,
     gpio_low,
@@ -207,6 +207,9 @@ class InstructionDecoder:
             read_from_osr,
         ]
 
+        self.out_pins_mask = pin_mask_32(out_base, out_count)
+        self.set_pins_mask = pin_mask_32(set_base, set_count)
+
         self.mov_destinations: List[
             Callable[[Callable[[State], int], State], State] | None
         ] = [
@@ -304,7 +307,14 @@ class InstructionDecoder:
         else:
             emulate = partial(irq_set, flag)
 
-        return Emulation(always, emulate, ProgramCounterAdvance.ALWAYS, instruction)
+        return Emulation(
+            always,
+            emulate,
+            ProgramCounterAdvance.ALWAYS,
+            instruction,
+            irq_flags_set=0 if instruction.clear else 1 << flag,
+            irq_flags_cleared=1 << flag if instruction.clear else 0,
+        )
 
     def irq_wait_finished(self, state: State) -> bool:
         """
@@ -371,6 +381,7 @@ class InstructionDecoder:
             always,
             partial(write_to_destination, data_supplier),
             program_counter_advance,
+            pin_values_mask=self.out_pins_mask if destination == 0 else 0,
         )
 
     def _decode_in(self, instruction: InInstruction) -> Emulation:
@@ -419,10 +430,15 @@ class InstructionDecoder:
             emulate_out,
             program_counter_advance,
             instruction,
+            pin_values_mask=self.out_pins_mask if instruction.destination == 0 else 0,
+            pin_directions_mask=(
+                self.out_pins_mask if instruction.destination == 4 else 0
+            ),
         )
 
     def _decode_set(self, opcode: int) -> Optional[Emulation]:
-        write_to_destination = self.set_destinations[(opcode >> 5) & 7]
+        destination = (opcode >> 5) & 7
+        write_to_destination = self.set_destinations[destination]
 
         if write_to_destination is None:
             return None
@@ -431,6 +447,8 @@ class InstructionDecoder:
             always,
             partial(write_to_destination, supplies_value(opcode & 0x1F)),
             ProgramCounterAdvance.ALWAYS,
+            pin_values_mask=self.set_pins_mask if destination == 0 else 0,
+            pin_directions_mask=self.set_pins_mask if destination == 4 else 0,
         )
 
     def _decode_pull(self, instruction: PullInstruction) -> Emulation:
@@ -464,6 +482,7 @@ class InstructionDecoder:
                 always,
                 partial(wait_for_irq, flag, instruction.polarity),
                 ProgramCounterAdvance.ALWAYS,
+                irq_flags_cleared=1 << flag if instruction.polarity else 0,
             )
 
         if instruction.source == 1:  # Pin, relative to the input pin mapping

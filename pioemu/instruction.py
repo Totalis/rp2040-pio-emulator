@@ -82,3 +82,9 @@ class Emulation:
     emulate: Callable[[State], State | None]
     program_counter_advance: ProgramCounterAdvance
     instruction: Optional[Instruction] = None
+
+    # Bit masks of the GPIO pins and IRQ flags that get written when the instruction is executed
+    pin_values_mask: int = 0
+    pin_directions_mask: int = 0
+    irq_flags_set: int = 0
+    irq_flags_cleared: int = 0
