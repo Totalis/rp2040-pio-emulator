@@ -11,6 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import pytest
+
 from pioemu import State, emulate
 
 
@@ -71,3 +73,53 @@ def test_wrapping_after_first_instruction():
     ]
 
     assert program_counter_series == [0, 0, 0]
+
+
+def test_program_continues_from_first_address_after_the_last():
+    program_counter_series = [
+        state.program_counter
+        for _, state in emulate(
+            [0xA042] * 32,  # nop
+            initial_state=State(program_counter=30),
+            wrap_target=3,
+            wrap_top=5,
+            stop_when=lambda _, state: state.clock == 9,
+        )
+    ]
+
+    assert program_counter_series == [31, 0, 1, 2, 3, 4, 5, 3, 4]
+
+
+@pytest.mark.parametrize(
+    "opcode",
+    [
+        pytest.param(0x0025, id="jmp !x, 5 when condition not met"),
+        pytest.param(0x2020, id="wait 0 pin, 0"),
+        pytest.param(0xE021, id="set x, 1"),
+    ],
+)
+def test_last_address_is_followed_by_the_first(opcode: int):
+    _, new_state = next(
+        emulate(
+            [0xA042] * 31 + [opcode],
+            initial_state=State(program_counter=31, x_register=1),
+            wrap_top=5,
+            stop_when=lambda _, state: state.clock == 1,
+        )
+    )
+
+    assert new_state.program_counter == 0
+
+
+def test_wrapping_takes_precedence_at_last_address():
+    _, new_state = next(
+        emulate(
+            [0xA042] * 32,  # nop
+            initial_state=State(program_counter=31),
+            wrap_target=7,
+            wrap_top=31,
+            stop_when=lambda _, state: state.clock == 1,
+        )
+    )
+
+    assert new_state.program_counter == 7
