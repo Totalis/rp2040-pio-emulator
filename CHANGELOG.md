@@ -4,6 +4,7 @@
 
 ### Added
 - Support for the `IRQ` instruction and the `IRQ` source of `WAIT` instructions.
+- Optional emulation of `IRQ WAIT` for state machines with a clock divider of two or more through `slow_clock`.
 - Python 3.15 to the CI build matrix.
 
 ### Changed

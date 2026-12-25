@@ -52,6 +52,7 @@ def emulate(
     side_set_count: int = 0,
     jmp_pin: int = 0,
     state_machine: int = 0,
+    slow_clock: bool = False,
     wrap_target: int = 0,
     wrap_top: int = 0,
 ) -> Generator[Tuple[State, State], None, None]:
@@ -100,6 +101,10 @@ def emulate(
         Pin that determines the branch taken by JMP PIN instructions.
     state_machine : int, optional
         Number of the state machine, which is used by IRQ and WAIT IRQ instructions with REL.
+    slow_clock : bool, optional
+        Emulate a state machine with a clock divider of two or more when True, or of one when False.
+        IRQ WAIT ends one clock cycle sooner with the former. Clock cycles are those of the state
+        machine in both cases.
     wrap_target : int, optional
         Program counter value to wrap to when the program counter reaches the wrap_top value.
     wrap_top : int, optional
@@ -190,6 +195,25 @@ def emulate(
                 current_state = replace(current_state, irq_flags=irq_flags)
 
             irq_flags_clock = current_state.clock + 1
+
+        # The hardware leaves the waiting state of IRQ WAIT one system clock cycle after the flag has
+        # been cleared. That takes up a whole cycle of the state machine, unless it has a slower clock.
+        if slow_clock and old_instruction_decoder.irq_wait_finished(current_state):
+            _, delay_value = _extract_delay_and_side_set_from_opcode(
+                _next_opcode(opcodes, current_state), side_set_count
+            )
+            current_state = replace(current_state, irq_wait_opcode=None)
+            stalled = False
+
+            if delay_value > 0:
+                current_state = replace(
+                    current_state, clock=current_state.clock + delay_value
+                )
+                yield (previous_state, current_state)
+                continue
+
+            if stop_when(_next_opcode(opcodes, current_state), current_state):
+                return
 
         opcode = _next_opcode(opcodes, current_state)
         waiting_for_irq = current_state.irq_wait_opcode is not None

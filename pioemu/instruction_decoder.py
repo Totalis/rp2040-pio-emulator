@@ -265,6 +265,21 @@ class InstructionDecoder:
 
         return Emulation(always, emulate, ProgramCounterAdvance.ALWAYS, instruction)
 
+    def irq_wait_finished(self, state: State) -> bool:
+        """
+        Determines if the state machine is waiting because of IRQ WAIT although its flag is no longer
+        set.
+        """
+
+        if state.irq_wait_opcode is None:
+            return False
+
+        flag = self._irq_flag(
+            state.irq_wait_opcode & 7, bool(state.irq_wait_opcode & 0x10)
+        )
+
+        return not state.irq_flags & (1 << flag)
+
     def _irq_flag(self, index: int, relative: bool) -> int:
         """Returns the number of the IRQ flag that is selected by an instruction."""
 
