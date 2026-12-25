@@ -31,6 +31,30 @@ def incoming_signals(clock: int) -> int:
     return 1 - (clock % 2)  # Toggle the value present on GPIO 0
 ```
 
+## How can I see what happens during delay cycles?
+
+By default, an instruction and its delay cycles are a single step. Set the
+`step_delays` parameter of `emulate()` to `True` to get a step for each clock
+cycle instead. Anything that takes place meanwhile, such as auto-pull refilling
+the OSR or changes to the GPIO pins, then happens at the same clock cycle as it
+does on the hardware.
+
+```python
+from pioemu import emulate
+
+program = [0xE322, 0xA042]  # set x, 2 [3] and nop
+
+for before, after in emulate(
+    program, step_delays=True, stop_when=lambda _, state: state.clock > 4
+):
+    print(f"[{before.clock}] {after.delay_cycles} delay cycles left")  # 3, 2, 1, 0, 0
+```
+
+The program counter already refers to the next instruction during the delay
+cycles, and `stop_when` is given the opcode of that instruction. Include
+`state.delay_cycles == 0` in a stop condition that uses either of them for the
+delay cycles to complete first.
+
 ## Why does my program see inputs sooner than it does on the hardware?
 
 By default, instructions see the values present on the GPIO pins immediately.

@@ -42,3 +42,5 @@ class State:
     irq_flags: int = 0
     # IRQ WAIT instruction that has set its flag and is waiting for it to be cleared
     irq_wait_opcode: int | None = None
+    # Remaining delay cycles of the previous instruction. Always zero unless these are stepped through.
+    delay_cycles: int = 0

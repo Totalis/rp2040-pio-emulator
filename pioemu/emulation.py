@@ -64,6 +64,7 @@ def emulate(
     status_sel: int = 0,
     status_n: int = 0,
     slow_clock: bool = False,
+    step_delays: bool = False,
     wrap_target: int = 0,
     wrap_top: int | None = None,
 ) -> Generator[Tuple[State, State], None, None]:
@@ -79,7 +80,8 @@ def emulate(
     initial_state : State, optional
         Initial values to use.
     input_source : Callable, optional
-        Invoked before each instruction to obtain the values currently present on the GPIO pins.
+        Invoked before each instruction to obtain the values currently present on the GPIO pins. This
+        includes each delay cycle when step_delays is True.
     irq_source : Callable, optional
         Invoked for each clock cycle, including delay cycles, to obtain the current IRQ flags. The
         given State has the flags as left by the program, which can be returned with some of them set
@@ -146,6 +148,11 @@ def emulate(
         Emulate a state machine with a clock divider of two or more when True, or of one when False.
         IRQ WAIT ends one clock cycle sooner with the former. Clock cycles are those of the state
         machine in both cases.
+    step_delays : bool, optional
+        Emulate each delay cycle as a separate step when True, or an instruction together with its
+        delay cycles as a single step when False. The former shows what happens meanwhile, such as
+        auto-pull refilling the OSR and changes to the GPIO pins. The delay_cycles of a State are
+        those that remain, with stop_when being given the opcode of the instruction that follows.
     wrap_target : int, optional
         Program counter value to wrap to when the program counter reaches the wrap_top value.
     wrap_top : int, optional
@@ -305,7 +312,9 @@ def emulate(
             current_state = replace(current_state, irq_wait_opcode=None)
             stalled = False
 
-            if delay_value > 0:
+            if step_delays:
+                current_state = replace(current_state, delay_cycles=delay_value)
+            elif delay_value > 0:
                 current_state = replace(
                     current_state, clock=current_state.clock + delay_value
                 )
@@ -316,8 +325,29 @@ def emulate(
                 yield (previous_state, current_state)
                 continue
 
-            if stop_when(_next_opcode(opcodes, current_state), current_state):
+            if current_state.delay_cycles == 0 and stop_when(
+                _next_opcode(opcodes, current_state), current_state
+            ):
                 return
+
+        if current_state.delay_cycles > 0:
+            # The OSR gets refilled during the delay cycles too
+            if auto_pull:
+                current_state = _refill_output_shift_register(
+                    current_state, pull_threshold
+                )
+
+            current_state = replace(
+                current_state,
+                clock=current_state.clock + 1,
+                delay_cycles=current_state.delay_cycles - 1,
+            )
+
+            if input_synchronizer:
+                input_synchronizer.record(current_state.clock, current_state)
+
+            yield (previous_state, current_state)
+            continue
 
         opcode = _next_opcode(opcodes, current_state)
         waiting_for_irq = current_state.irq_wait_opcode is not None
@@ -391,7 +421,7 @@ def emulate(
         refill_postponed = (
             isinstance(instruction, OutInstruction)
             and not stalled
-            and delay_value == 0
+            and (delay_value == 0 or step_delays)
             and current_state.output_shift_register.counter > pull_threshold
         )
 
@@ -436,7 +466,10 @@ def emulate(
             # but this was found not to be the case when measured on the hardware.
             # Those of IRQ WAIT take place once it has finished waiting.
             if current_state.irq_wait_opcode is None:
-                current_state = _apply_delay_value(delay_value, current_state)
+                if step_delays:
+                    current_state = replace(current_state, delay_cycles=delay_value)
+                else:
+                    current_state = _apply_delay_value(delay_value, current_state)
 
         current_state = replace(current_state, clock=current_state.clock + 1)
 
@@ -544,21 +577,24 @@ def _apply_side_effects(
 
     # Refill the OSR irrespective of which instruction was executed. Please refer to the Autopull
     # Details section (3.5.4.2) within the RP2040 Datasheet for more details.
-    if (
-        auto_pull
-        and state.output_shift_register.counter >= pull_threshold
-        and state.transmit_fifo
-    ):
-        new_transmit_fifo = state.transmit_fifo.copy()
-        new_output_shift_register = ShiftRegister(new_transmit_fifo.popleft(), 0)
-
-        state = replace(
-            state,
-            transmit_fifo=new_transmit_fifo,
-            output_shift_register=new_output_shift_register,
-        )
+    if auto_pull:
+        state = _refill_output_shift_register(state, pull_threshold)
 
     return state
+
+
+def _refill_output_shift_register(state: State, pull_threshold: int) -> State:
+    if state.output_shift_register.counter < pull_threshold or not state.transmit_fifo:
+        return state
+
+    new_transmit_fifo = state.transmit_fifo.copy()
+    new_output_shift_register = ShiftRegister(new_transmit_fifo.popleft(), 0)
+
+    return replace(
+        state,
+        transmit_fifo=new_transmit_fifo,
+        output_shift_register=new_output_shift_register,
+    )
 
 
 def _extract_delay_and_side_set_from_opcode(
