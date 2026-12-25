@@ -4,6 +4,7 @@
 
 ### Added
 - Support for the `STATUS` source in `MOV` instructions through `status_sel` and `status_n`.
+- Support for the reserved sources of `IN` and `MOV`, and the reserved destinations of `MOV` and `SET`, which behave as on the RP2040.
 - Python 3.15 to the CI build matrix.
 
 ### Changed

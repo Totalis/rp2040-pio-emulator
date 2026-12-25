@@ -141,30 +141,35 @@ class InstructionDecoder:
             negate(output_shift_register_empty),
         ]
 
-        self.in_sources: List[Callable[[State], int] | None] = [
+        read_from_status = partial(
+            (
+                read_from_receive_fifo_status
+                if status_sel
+                else read_from_transmit_fifo_status
+            ),
+            status_n,
+        )
+
+        # The reserved sources and destinations below behave as measured on the RP2040: sources
+        # supply the same value as STATUS and data written to destinations is discarded.
+        self.in_sources: List[Callable[[State], int]] = [
             read_from_pins,
             read_from_x,
             read_from_y,
             supplies_value(0),
-            None,
-            None,
+            read_from_status,
+            read_from_status,
             read_from_isr,
             read_from_osr,
         ]
 
-        read_from_fifo_status = (
-            read_from_receive_fifo_status
-            if status_sel
-            else read_from_transmit_fifo_status
-        )
-
-        self.mov_sources: List[Callable[[State], int] | None] = [
+        self.mov_sources: List[Callable[[State], int]] = [
             read_from_pins,
             read_from_x,
             read_from_y,
             supplies_value(0),
-            None,
-            partial(read_from_fifo_status, status_n),
+            read_from_status,
+            read_from_status,
             read_from_isr,
             read_from_osr,
         ]
@@ -175,7 +180,7 @@ class InstructionDecoder:
             partial(write_to_pins, 0, 32),
             write_to_x,
             write_to_y,
-            None,
+            write_to_null,
             None,
             write_to_program_counter,
             write_to_isr,
@@ -200,11 +205,11 @@ class InstructionDecoder:
             partial(write_to_pins, self.set_base, self.set_count),
             write_to_x,
             write_to_y,
-            None,
+            write_to_null,
             partial(write_to_pin_directions, self.set_base, self.set_count),
-            None,
-            None,
-            None,
+            write_to_null,
+            write_to_null,
+            write_to_null,
         ]
 
     def create_emulation(

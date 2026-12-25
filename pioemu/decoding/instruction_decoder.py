@@ -69,22 +69,16 @@ class InstructionDecoder:
 
         return decoded_instruction
 
-    def _decode_in(self, opcode: int) -> Optional[InInstruction]:
+    def _decode_in(self, opcode: int) -> InInstruction:
         bit_count = opcode & 0x1F
         if bit_count == 0:
             bit_count = 32
-
-        source = (opcode >> 5) & 7
-
-        # Check if source has been reserved for future use
-        if source in (4, 5):
-            return None
 
         delay_cycles, side_set_value = self._extract_delay_cycles_and_side_set(opcode)
 
         return InInstruction(
             opcode=opcode,
-            source=source,
+            source=(opcode >> 5) & 7,
             bit_count=bit_count,
             delay_cycles=delay_cycles,
             side_set_value=side_set_value,

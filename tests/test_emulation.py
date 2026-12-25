@@ -25,7 +25,7 @@ def test_stop_when_requires_value():
 
 def test_emulation_stops_when_unsupported_opcode_is_reached():
     with pytest.raises(StopIteration):
-        next(emulate([0xE0E0], stop_when=lambda opcode, _: False))
+        next(emulate([0xC000], stop_when=lambda opcode, _: False))
 
 
 @pytest.mark.parametrize("threshold", [-1, 0, 33])
