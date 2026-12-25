@@ -9,6 +9,7 @@
 - Optional emulation of each delay cycle as a separate step through `step_delays`.
 - Support for optional side-set and for side-set of the pin directions through `side_set_opt` and `side_set_pindirs`.
 - Support for the `STATUS` source in `MOV` instructions through `status_sel` and `status_n`.
+- Support for the reserved sources of `IN` and `MOV`, and the reserved destinations of `MOV` and `SET`, which behave as on the RP2040.
 - Support for joining the FIFOs through `fifo_join_tx` and `fifo_join_rx`.
 - Python 3.15 to the CI build matrix.
 - Pin mapping support for IN, MOV and WAIT instructions through `in_base`.

@@ -104,17 +104,6 @@ def test_begin_step_reports_end_of_irq_wait_with_slow_clock():
     assert machine.next_opcode == 0xE021
 
 
-def test_unsupported_instruction_has_no_effect():
-    machine = StateMachine(
-        [0xE0A0], StateMachineConfig()
-    )  # Reserved destination of SET
-
-    machine.begin_step()
-
-    assert not machine.complete_step()
-    assert machine.state == State()
-
-
 @pytest.mark.parametrize(
     "name, value",
     [

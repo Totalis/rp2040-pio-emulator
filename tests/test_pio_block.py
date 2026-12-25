@@ -293,18 +293,14 @@ def test_state_is_not_changed_by_later_steps():
     assert list(saved.state_machines[0].transmit_fifo) == [1]
 
 
-@pytest.mark.parametrize(
-    "opcodes, message",
-    [
-        pytest.param([0xE021, 0xE0A0], "0xe0a0 at address 1", id="reserved SET"),
-        pytest.param([0xE021, 0x0007], "address 7", id="outside of program"),
-    ],
-)
-def test_errors(opcodes: List[int], message: str):
-    block = PioBlock(opcodes, {2: StateMachineConfig(), 3: StateMachineConfig()})
+def test_address_without_instruction():
+    block = PioBlock(
+        [0xE021, 0x0007],  # set x, 1 / jmp 7
+        {2: StateMachineConfig(), 3: StateMachineConfig()},
+    )
     before = None
 
-    with pytest.raises(EmulationError, match=f"State machine 2 .*{message}"):
+    with pytest.raises(EmulationError, match="State machine 2 .*address 7"):
         while True:
             before = block.state
             block.step()

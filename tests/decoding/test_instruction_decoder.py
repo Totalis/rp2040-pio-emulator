@@ -26,7 +26,7 @@ from tests.opcodes import Opcodes
 
 
 # TODO: Add invalid opcodes for PULL, PUSH and WAIT
-@pytest.mark.parametrize("opcode", [Opcodes.nop(), 0x4081, 0x40A1])
+@pytest.mark.parametrize("opcode", [Opcodes.nop()])
 def test_none_returned_for_unsupported_opcodes(opcode: int):
     decoded_instruction = InstructionDecoder().decode(opcode)
 
