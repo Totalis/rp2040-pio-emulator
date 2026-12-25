@@ -269,6 +269,11 @@ class InstructionDecoder:
             data_supplier = lambda state: read_from_source(state) ^ 0xFFFF_FFFF
         elif operation == 2:
             data_supplier = lambda state: reverse_bits_32(read_from_source(state))
+        elif operation == 3:
+            # Reserved according to the datasheet. This was measured on the RP2040.
+            data_supplier = lambda state: reverse_bits_32(
+                read_from_source(state) ^ 0xFFFF_FFFF
+            )
         else:
             data_supplier = read_from_source
 

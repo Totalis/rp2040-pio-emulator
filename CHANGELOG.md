@@ -7,6 +7,7 @@
 
 ### Changed
 - Fixed `MOV` instructions ignoring the bit-reverse operation.
+- Fixed `MOV` instructions copying the value unchanged for the reserved operation - it now gets inverted and bit-reversed.
 - Updated dependencies used for development.
 
 ### Removed
