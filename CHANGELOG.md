@@ -6,6 +6,7 @@
 - Python 3.15 to the CI build matrix.
 
 ### Changed
+- Fixed programs running past the last address (31) instead of continuing from the first one.
 - Updated dependencies used for development.
 
 ### Removed

@@ -283,7 +283,8 @@ def _advance_program_counter(
     if state.program_counter == wrap_top:
         new_pc = wrap_bottom
     else:
-        new_pc = state.program_counter + 1
+        # There are 32 addresses, with the last one being followed by the first
+        new_pc = (state.program_counter + 1) & 0x1F
 
     match emulation.program_counter_advance:
         case ProgramCounterAdvance.ALWAYS:
