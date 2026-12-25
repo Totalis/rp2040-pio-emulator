@@ -63,8 +63,13 @@ SET         | :heavy_check_mark:                |
 ## Known Limitations
 This software is under development and currently has limitations - the notable ones are:
 
-1. No direct support for the concurrent running of multiple PIO programs;
-   a single State Machine is emulated and not an entire PIO block.
+1. `emulate()` runs a single State Machine. Use a `PioBlock` for up to four of
+   them, as shown in the [FAQ](./docs/FAQ.md#how-can-several-state-machines-be-emulated).
+
+1. The clock dividers of a `PioBlock` cannot be changed while it is running, and
+   its State Machines cannot be stopped or restarted individually.
+
+1. The `OUT_STICKY` and `INLINE_OUT_EN` settings are not supported.
 
 ## Thanks To
 * [aaronjamt](https://github.com/aaronjamt) for contributing features and fixes.
