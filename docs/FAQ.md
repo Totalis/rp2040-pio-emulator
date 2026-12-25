@@ -31,6 +31,51 @@ def incoming_signals(clock: int) -> int:
     return 1 - (clock % 2)  # Toggle the value present on GPIO 0
 ```
 
+## How can several state machines be emulated?
+
+Use a `PioBlock` instead of `emulate()`. It has up to four state machines, which
+share the instruction memory, the GPIO pins and the IRQ flags. In the example
+below, one state machine waits for a signal from the other.
+
+```python
+from pioemu import PioBlock, StateMachineConfig
+
+program = [
+    0x80A0,  # pull block
+    0x6020,  # out x, 32
+    0xC000,  # irq set 0
+    0x20C0,  # wait 1 irq 0
+    0xE001,  # set pins, 1
+]
+
+block = PioBlock(
+    program,
+    [
+        StateMachineConfig(start=0, wrap_target=0, wrap_top=2),
+        StateMachineConfig(start=3, wrap_target=3, wrap_top=4),
+    ],
+)
+
+block.put(0, 1234)  # Write to the transmit FIFO of state machine 0
+
+for _ in range(6):
+    cycle = block.step()
+    machine = cycle.state_machines[1]
+    print(f"[{cycle.before.clock}] {machine.activity.name}, address {machine.address}")
+```
+
+Each call to `step()` emulates one cycle of the system clock, and returns the
+state before and after it together with what each state machine did. Between the
+steps, `put()`, `get()`, `set_inputs()`, `set_irq_flags()` and
+`clear_irq_flags()` act on behalf of the processor and the outside world.
+
+A state never changes once obtained, so keep `block.state` and assign it later to
+go back to that moment.
+
+Unlike `emulate()`, a `PioBlock` always emulates delay cycles separately and
+always includes the delay before changes to the GPIO pins are seen. All of the
+state machines run at the frequency of the system clock.
+
 ## How can I see what happens during delay cycles?
 
 By default, an instruction and its delay cycles are a single step. Set the

@@ -44,6 +44,9 @@ class StateMachineConfig:
     wrap_target: int = 0
     wrap_top: int | None = None
 
+    # Address of the first instruction. Not used by emulate(), which takes an initial_state instead.
+    start: int = 0
+
     def __post_init__(self):
         limits = {
             "pull_threshold": (1, 32),
@@ -56,11 +59,21 @@ class StateMachineConfig:
             "side_set_count": (0, 4 if self.side_set_opt else 5),
             "status_sel": (0, 1),
             "status_n": (0, 15),
+            "start": (0, 31),
         }
 
         for name, (minimum, maximum) in limits.items():
             if not minimum <= getattr(self, name) <= maximum:
                 raise ValueError(f"invalid value for keyword argument: '{name}'")
+
+    @property
+    def transmit_fifo_depth(self) -> int:
+        """Number of words that fit in the transmit FIFO, see receive_fifo_depth."""
+
+        if self.fifo_join_rx:
+            return 0
+
+        return 8 if self.fifo_join_tx else 4
 
     @property
     def receive_fifo_depth(self) -> int:

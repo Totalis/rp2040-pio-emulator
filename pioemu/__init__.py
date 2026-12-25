@@ -15,5 +15,15 @@ __version__ = "0.89.0"
 
 from .conditions import clock_cycles_reached
 from .emulation import emulate
+from .pio_block import (
+    Activity,
+    BlockCycle,
+    BlockState,
+    EmulationError,
+    PioBlock,
+    StateMachineCycle,
+)
 from .shift_register import ShiftRegister
 from .state import State
+from .state_machine_config import StateMachineConfig
+from .writes import Writes

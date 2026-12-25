@@ -59,6 +59,7 @@ class StateMachine:
         initial_state: State | None = None,
         input_source: Callable[[State], int] | None = None,
         irq_source: Callable[[State], int] | None = None,
+        observe_pins: Callable[[State, bool], State] | None = None,
         input_delay: bool = False,
         input_sync_bypass: int = 0,
         slow_clock: bool = False,
@@ -73,11 +74,18 @@ class StateMachine:
             Settings of the state machine.
         number : int
             Number of the state machine, which is used by IRQ and WAIT IRQ instructions with REL.
+        initial_state : State, optional
+            Initial values to use. Defaults to an empty State at the start address of the config.
+        observe_pins : Callable[[State, bool], State], optional
+            Supplies the state with the pin values that are seen by instructions, instead of
+            input_delay. Please refer to InstructionDecoder for more details.
 
         Please refer to emulate() for a description of the others.
         """
 
-        self.state = initial_state if initial_state else State()
+        self.state = (
+            initial_state if initial_state else State(program_counter=config.start)
+        )
         self.stalled = False
         self.writes = NO_WRITES
 
@@ -143,7 +151,9 @@ class StateMachine:
             config.pull_threshold,
             config.push_threshold,
             observe_pins=(
-                self._input_synchronizer.observe if self._input_synchronizer else None
+                self._input_synchronizer.observe
+                if self._input_synchronizer
+                else observe_pins
             ),
             state_machine=number,
             status_sel=config.status_sel,
@@ -202,7 +212,6 @@ class StateMachine:
         )
 
         self.state = replace(current_state, irq_wait_opcode=None)
-        self.stalled = False
 
         if self._step_delays:
             self.state = replace(self.state, delay_cycles=delay_value)
@@ -220,6 +229,7 @@ class StateMachine:
 
         config = self._config
         current_state = self.state
+        self.stalled = False
         self.writes = NO_WRITES
 
         if self._delay_only > 0:
@@ -309,7 +319,6 @@ class StateMachine:
 
             if new_state is not None:
                 current_state = new_state
-                self.stalled = False
             else:
                 self.stalled = True
 
