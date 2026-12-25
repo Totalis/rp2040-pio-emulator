@@ -199,26 +199,38 @@ class StateMachine:
 
         # The hardware leaves the waiting state of IRQ WAIT one system clock cycle after the flag has
         # been cleared. That takes up a whole cycle of the state machine, unless it has a slower clock.
-        if not self._slow_clock or not self._old_instruction_decoder.irq_wait_finished(
-            current_state
-        ):
-            self.state = current_state
+        self.state = current_state
+
+        if not self._slow_clock or not self.end_irq_wait():
+            return False
+
+        return self.state.delay_cycles == 0 and self._delay_only == 0
+
+    def end_irq_wait(self) -> bool:
+        """
+        Leaves the waiting state of IRQ WAIT if its flag has been cleared. The hardware does this on any
+        cycle of the system clock, including those that are skipped by the clock divider.
+
+        Returns True when that was the case.
+        """
+
+        if not self._old_instruction_decoder.irq_wait_finished(self.state):
             return False
 
         _, delay_value = _extract_delay_and_side_set_from_opcode(
-            _next_opcode(self._opcodes, current_state),
+            self.next_opcode,
             self._config.side_set_count,
             self._config.side_set_opt,
         )
 
-        self.state = replace(current_state, irq_wait_opcode=None)
+        self.state = replace(self.state, irq_wait_opcode=None)
 
         if self._step_delays:
             self.state = replace(self.state, delay_cycles=delay_value)
         else:
             self._delay_only = delay_value
 
-        return self.state.delay_cycles == 0 and self._delay_only == 0
+        return True
 
     def complete_step(self) -> bool:
         """

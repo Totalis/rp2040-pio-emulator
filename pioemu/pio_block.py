@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Mapping, Sequence, Tuple
 from .state import State
 from .state_machine import StateMachine
 from .state_machine_config import StateMachineConfig
-from .writes import Writes
+from .writes import NO_WRITES, Writes
 
 
 class EmulationError(Exception):
@@ -75,6 +75,7 @@ class Activity(Enum):
     STALLED = auto()  # The instruction did not complete and will be executed again
     IRQ_WAIT = auto()  # Waiting for the flag of an IRQ WAIT instruction to be cleared
     DELAY = auto()
+    NOT_CLOCKED = auto()  # Skipped by the clock divider
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -87,10 +88,10 @@ class StateMachineCycle:
     activity : Activity
         Kind of activity.
     opcode : int, optional
-        Opcode of the instruction, or None for a delay cycle.
+        Opcode of the instruction, or None when there is none, such as for a delay cycle.
     address : int, optional
-        Address of the instruction. This is None for a delay cycle, while waiting because of IRQ WAIT
-        and when the instruction was supplied by OUT EXEC or MOV EXEC.
+        Address of the instruction. This is also None while waiting because of IRQ WAIT and when the
+        instruction was supplied by OUT EXEC or MOV EXEC.
     writes : Writes
         What was written to the GPIO pins and IRQ flags.
     """
@@ -99,6 +100,11 @@ class StateMachineCycle:
     opcode: int | None
     address: int | None
     writes: Writes
+
+
+_NOT_CLOCKED = StateMachineCycle(
+    activity=Activity.NOT_CLOCKED, opcode=None, address=None, writes=NO_WRITES
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -126,9 +132,11 @@ class PioBlock:
     Emulates a PIO block with up to four state machines, which share its instruction memory, GPIO pins
     and IRQ flags.
 
-    Each step is a single cycle of the system clock, which is also the clock of the state machines.
-    They see changes to the GPIO pins as late as they do on the hardware: three clock cycles for
-    incoming signals and four for their outputs, or one fewer for JMP PIN and WAIT GPIO.
+    Each step is a single cycle of the system clock. State machines with a clock divider only run during
+    some of them, with the dividers having been restarted together at clock cycle zero.
+
+    Changes to the GPIO pins are seen as late as they are on the hardware: three cycles of the system
+    clock for incoming signals and four for outputs, or one fewer for JMP PIN and WAIT GPIO.
     """
 
     def __init__(
@@ -291,8 +299,10 @@ class PioBlock:
         self._direct_pins = (older & ~bypass) | (pin_values & bypass)
 
         cycles = {
-            number: self._step_state_machine(number, before.state_machines[number])
-            for number in self._configs
+            number: self._step_state_machine(
+                number, before.state_machines[number], config.is_clocked(before.clock)
+            )
+            for number, config in self._configs.items()
         }
 
         output_values = before.output_values
@@ -330,7 +340,16 @@ class PioBlock:
 
         return BlockCycle(before=before, after=self._state, state_machines=cycles)
 
-    def _step_state_machine(self, number: int, state: State) -> StateMachineCycle:
+    def _step_state_machine(
+        self, number: int, state: State, clocked: bool
+    ) -> StateMachineCycle:
+        machine = self._state_machines[number]
+        machine.state = state
+
+        if not clocked:
+            machine.end_irq_wait()
+            return _NOT_CLOCKED
+
         if (
             state.program_counter >= len(self._opcodes)
             and state.delay_cycles == 0
@@ -341,8 +360,6 @@ class PioBlock:
                 f"State machine {number} has no instruction at address {state.program_counter}"
             )
 
-        machine = self._state_machines[number]
-        machine.state = state
         machine.begin_step()
 
         opcode: int | None = None
@@ -395,12 +412,19 @@ def _synchronize(state: BlockState) -> BlockState:
     return replace(
         state,
         state_machines={
-            number: replace(
-                machine_state,
-                pin_values=pin_values,
-                output_values=state.output_values,
-                pin_directions=state.pin_directions,
-                irq_flags=state.irq_flags,
+            number: (
+                machine_state
+                if machine_state.pin_values == pin_values
+                and machine_state.output_values == state.output_values
+                and machine_state.pin_directions == state.pin_directions
+                and machine_state.irq_flags == state.irq_flags
+                else replace(
+                    machine_state,
+                    pin_values=pin_values,
+                    output_values=state.output_values,
+                    pin_directions=state.pin_directions,
+                    irq_flags=state.irq_flags,
+                )
             )
             for number, machine_state in state.state_machines.items()
         },

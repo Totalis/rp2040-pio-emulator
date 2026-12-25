@@ -73,8 +73,12 @@ A state never changes once obtained, so keep `block.state` and assign it later t
 go back to that moment.
 
 Unlike `emulate()`, a `PioBlock` always emulates delay cycles separately and
-always includes the delay before changes to the GPIO pins are seen. All of the
-state machines run at the frequency of the system clock.
+always includes the delay before changes to the GPIO pins are seen.
+
+State machines run at the frequency of the system clock, unless their settings
+have a `clock_divider`. All of the dividers start together at clock cycle zero,
+like when the state machines are enabled with `pio_enable_sm_mask_in_sync()`. A
+state machine is `NOT_CLOCKED` during the cycles that its divider skips.
 
 ## How can I see what happens during delay cycles?
 

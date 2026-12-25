@@ -341,3 +341,68 @@ def test_state_of_different_state_machines_is_rejected():
 
     with pytest.raises(ValueError):
         block.state = BlockState(state_machines={1: State()})
+
+
+def test_clock_dividers():
+    block = PioBlock(
+        [0xE022, 0x0041],  # set x, 2 / jmp x--, 1
+        [StateMachineConfig(), StateMachineConfig(clock_divider=2.5)],
+    )
+
+    cycles = run(block, 10)
+
+    assert [c.state_machines[1].activity is Activity.EXECUTED for c in cycles] == [
+        clock in (0, 2, 4, 7, 9) for clock in range(10)
+    ]
+    assert cycles[1].state_machines[1].activity is Activity.NOT_CLOCKED
+    assert block.state.clock == 10
+    assert block.state.state_machines[0].clock == 10
+    assert block.state.state_machines[1].clock == 5
+
+
+def test_input_delay_does_not_depend_on_clock_divider():
+    block = PioBlock(
+        [0xA020],  # mov x, pins
+        [StateMachineConfig(clock_divider=4)],
+    )
+    x_register_series = []
+
+    for clock in range(20):
+        block.set_inputs(clock)
+        x_register_series.append(block.step().after.state_machines[0].x_register)
+
+    assert x_register_series[::4] == [0, 1, 5, 9, 13]
+
+
+@pytest.mark.parametrize(
+    "cleared_at, continues_at",
+    [
+        pytest.param(2, 4, id="well before the next cycle"),
+        pytest.param(3, 8, id="just before the next cycle"),
+        pytest.param(4, 8, id="during the next cycle"),
+    ],
+)
+def test_irq_wait_ends_on_any_system_clock_cycle(cleared_at: int, continues_at: int):
+    block = PioBlock(
+        [0xC020, 0xE021],  # irq wait 0 / set x, 1
+        [StateMachineConfig(clock_divider=4)],
+    )
+
+    while not block.state.state_machines[0].x_register:
+        if block.state.clock == cleared_at + 1:  # As if by a write during cleared_at
+            block.clear_irq_flags(0b1)
+        block.step()
+
+    assert block.state.clock - 1 == continues_at
+
+
+def test_side_set_of_stalled_instruction_is_only_repeated_when_clocked():
+    block = PioBlock(
+        [0x90A0, 0xE000],  # pull block side 1 / set pins, 0
+        [
+            StateMachineConfig(start=1, wrap_target=1, set_count=1),
+            StateMachineConfig(side_set_count=1, clock_divider=3),
+        ],
+    )
+
+    assert [c.after.output_values for c in run(block, 6)] == [1, 0, 0, 1, 0, 0]

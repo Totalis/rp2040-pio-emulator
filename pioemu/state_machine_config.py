@@ -44,8 +44,10 @@ class StateMachineConfig:
     wrap_target: int = 0
     wrap_top: int | None = None
 
-    # Address of the first instruction. Not used by emulate(), which takes an initial_state instead.
+    # The following are not used by emulate(). It takes an initial_state instead of the address of the
+    # first instruction, and has slow_clock in place of the clock divider.
     start: int = 0
+    clock_divider: float = 1
 
     def __post_init__(self):
         limits = {
@@ -60,11 +62,37 @@ class StateMachineConfig:
             "status_sel": (0, 1),
             "status_n": (0, 15),
             "start": (0, 31),
+            "clock_divider": (1, 65536),
         }
 
         for name, (minimum, maximum) in limits.items():
             if not minimum <= getattr(self, name) <= maximum:
                 raise ValueError(f"invalid value for keyword argument: '{name}'")
+
+    def is_clocked(self, clock: int) -> bool:
+        """
+        Determines if the state machine runs during the given cycle of the system clock, with its clock
+        divider having been restarted at zero.
+
+        The divider has eight fractional bits and is rounded to the nearest value. A state machine
+        runs during the first cycle, and once more after the integer part of the divider. The
+        fractional part only adds up from then on. This was measured on the RP2040. Please refer to the
+        Clock Dividers section (3.5.5) within its datasheet for more details.
+        """
+
+        divider = round(self.clock_divider * 256)
+
+        if divider == 256 or clock == 0:
+            return True
+
+        clock -= divider >> 8
+
+        if clock < 0:
+            return False
+
+        periods = -(-clock * 256 // divider)  # Rounded up
+
+        return periods * divider // 256 == clock
 
     @property
     def transmit_fifo_depth(self) -> int:
