@@ -13,24 +13,11 @@
 # limitations under the License.
 import inspect
 import logging
-from dataclasses import replace
-from typing import Callable, Generator, List, Optional, Tuple
+from typing import Callable, Generator, List, Tuple
 
-from .bit_operations import update_bits_32
-from .decoding.instruction_decoder import InstructionDecoder as NewInstructionDecoder
-from .instruction import (
-    Emulation,
-    InInstruction,
-    Instruction,
-    OutInstruction,
-    ProgramCounterAdvance,
-    PullInstruction,
-)
-from .input_synchronizer import InputSynchronizer
-from .instruction_decoder import InstructionDecoder
-from .primitive_operations import write_pin_values
-from .shift_register import ShiftRegister
 from .state import State
+from .state_machine import StateMachine
+from .state_machine_config import StateMachineConfig
 
 
 def emulate(
@@ -166,31 +153,6 @@ def emulate(
     logging.basicConfig(format="%(levelname)s: %(message)s", level=logging.WARNING)
     logger = logging.getLogger(__name__)
 
-    if pull_threshold < 1 or pull_threshold > 32:
-        raise ValueError(
-            "emulate() invalid value for keyword argument: 'pull_threshold'"
-        )
-
-    if push_threshold < 1 or push_threshold > 32:
-        raise ValueError(
-            "emulate() invalid value for keyword argument: 'push_threshold'"
-        )
-
-    if in_base < 0 or in_base > 31:
-        raise ValueError("emulate() invalid value for keyword argument: 'in_base'")
-
-    if out_base < 0 or out_base > 31:
-        raise ValueError("emulate() invalid value for keyword argument: 'out_base'")
-
-    if out_count < 0 or out_count > 32:
-        raise ValueError("emulate() invalid value for keyword argument: 'out_count'")
-
-    if set_base < 0 or set_base > 31:
-        raise ValueError("emulate() invalid value for keyword argument: 'set_base'")
-
-    if set_count < 0 or set_count > 5:
-        raise ValueError("emulate() invalid value for keyword argument: 'set_count'")
-
     if input_sync_bypass < 0 or input_sync_bypass > 0xFFFF_FFFF:
         raise ValueError(
             "emulate() invalid value for keyword argument: 'input_sync_bypass'"
@@ -201,292 +163,62 @@ def emulate(
             "emulate() invalid value for keyword argument: 'state_machine'"
         )
 
-    if side_set_count < 0 or side_set_count > (4 if side_set_opt else 5):
-        raise ValueError(
-            "emulate() invalid value for keyword argument: 'side_set_count'"
-        )
-
-    if status_sel < 0 or status_sel > 1:
-        raise ValueError("emulate() invalid value for keyword argument: 'status_sel'")
-
-    if status_n < 0 or status_n > 15:
-        raise ValueError("emulate() invalid value for keyword argument: 'status_n'")
-
     if stop_when is None:
         raise ValueError("emulate() missing value for keyword argument: 'stop_when'")
 
     if input_source:
         input_source = _normalize_input_source(logger, input_source)
 
-    shift_isr_method = (
-        ShiftRegister.shift_right if shift_isr_right else ShiftRegister.shift_left
-    )
-    shift_osr_method = (
-        ShiftRegister.shift_right if shift_osr_right else ShiftRegister.shift_left
-    )
-
-    # Joining the FIFOs gives all of the storage to one of them. Please refer to the FIFO Joining
-    # section (3.5.3) within the RP2040 Datasheet for more details.
-    if fifo_join_tx:
-        receive_fifo_depth = 0
-    elif fifo_join_rx:
-        receive_fifo_depth = 8
-    else:
-        receive_fifo_depth = 4
-
-    new_instruction_decoder = NewInstructionDecoder(side_set_count, side_set_opt)
-
-    current_state = initial_state if initial_state else State()
-
-    input_synchronizer = (
-        InputSynchronizer(current_state, input_source, input_sync_bypass)
-        if input_delay
-        else None
-    )
-
-    old_instruction_decoder = InstructionDecoder(
-        shift_isr_method,
-        shift_osr_method,
-        in_base,
-        out_base,
-        out_count,
-        set_base,
-        set_count,
-        jmp_pin,
-        pull_threshold,
-        push_threshold,
-        observe_pins=input_synchronizer.observe if input_synchronizer else None,
-        state_machine=state_machine,
-        status_sel=status_sel,
-        status_n=status_n,
-        receive_fifo_depth=receive_fifo_depth,
-    )
-
-    if wrap_top is None:
-        wrap_top = len(opcodes) - 1
-
-    if fifo_join_tx and current_state.receive_fifo:
-        raise ValueError(
-            "emulate() initial_state has a receive_fifo with contents, which requires"
-            " 'fifo_join_tx' to be False"
+    try:
+        config = StateMachineConfig(
+            auto_pull=auto_pull,
+            auto_push=auto_push,
+            pull_threshold=pull_threshold,
+            push_threshold=push_threshold,
+            fifo_join_tx=fifo_join_tx,
+            fifo_join_rx=fifo_join_rx,
+            shift_isr_right=shift_isr_right,
+            shift_osr_right=shift_osr_right,
+            in_base=in_base,
+            out_base=out_base,
+            out_count=out_count,
+            set_base=set_base,
+            set_count=set_count,
+            side_set_base=side_set_base,
+            side_set_count=side_set_count,
+            side_set_opt=side_set_opt,
+            side_set_pindirs=side_set_pindirs,
+            jmp_pin=jmp_pin,
+            status_sel=status_sel,
+            status_n=status_n,
+            wrap_target=wrap_target,
+            wrap_top=wrap_top,
         )
-
-    if fifo_join_rx and current_state.transmit_fifo:
-        raise ValueError(
-            "emulate() initial_state has a transmit_fifo with contents, which requires"
-            " 'fifo_join_rx' to be False"
+        machine = StateMachine(
+            opcodes,
+            config,
+            number=state_machine,
+            initial_state=initial_state,
+            input_source=input_source,
+            irq_source=irq_source,
+            input_delay=input_delay,
+            input_sync_bypass=input_sync_bypass,
+            slow_clock=slow_clock,
+            step_delays=step_delays,
         )
+    except ValueError as error:
+        raise ValueError(f"emulate() {error}") from None
 
-    irq_flags_clock = current_state.clock
-    stalled = False
+    while not stop_when(machine.next_opcode, machine.state):
+        previous_state = machine.state
 
-    while not stop_when(_next_opcode(opcodes, current_state), current_state):
-        previous_state = current_state
-
-        if input_source:
-            # Values written to a pin while it is an input appear once it becomes an output. Keep them
-            # apart, so that they are not lost when the pin takes the value from the input_source.
-            if current_state.output_values is None:
-                current_state = replace(
-                    current_state, output_values=current_state.pin_values
-                )
-
-            current_state = _drive_output_pins(
-                replace(current_state, pin_values=input_source(current_state))
-            )
-
-        if irq_source:
-            # Catch up with the delay cycles, if any, since the flags may have changed meanwhile
-            for clock in range(irq_flags_clock, current_state.clock + 1):
-                irq_flags = irq_source(replace(current_state, clock=clock)) & 0xFF
-                current_state = replace(current_state, irq_flags=irq_flags)
-
-            irq_flags_clock = current_state.clock + 1
-
-        # The hardware leaves the waiting state of IRQ WAIT one system clock cycle after the flag has
-        # been cleared. That takes up a whole cycle of the state machine, unless it has a slower clock.
-        if slow_clock and old_instruction_decoder.irq_wait_finished(current_state):
-            _, delay_value = _extract_delay_and_side_set_from_opcode(
-                _next_opcode(opcodes, current_state), side_set_count, side_set_opt
-            )
-            current_state = replace(current_state, irq_wait_opcode=None)
-            stalled = False
-
-            if step_delays:
-                current_state = replace(current_state, delay_cycles=delay_value)
-            elif delay_value > 0:
-                current_state = replace(
-                    current_state, clock=current_state.clock + delay_value
-                )
-
-                if input_synchronizer:
-                    input_synchronizer.record(previous_state.clock + 1, current_state)
-
-                yield (previous_state, current_state)
-                continue
-
-            if current_state.delay_cycles == 0 and stop_when(
-                _next_opcode(opcodes, current_state), current_state
-            ):
-                return
-
-        if current_state.delay_cycles > 0:
-            # The OSR gets refilled during the delay cycles too
-            if auto_pull:
-                current_state = _refill_output_shift_register(
-                    current_state, pull_threshold
-                )
-
-            current_state = replace(
-                current_state,
-                clock=current_state.clock + 1,
-                delay_cycles=current_state.delay_cycles - 1,
-            )
-
-            if input_synchronizer:
-                input_synchronizer.record(current_state.clock, current_state)
-
-            yield (previous_state, current_state)
-            continue
-
-        opcode = _next_opcode(opcodes, current_state)
-        waiting_for_irq = current_state.irq_wait_opcode is not None
-
-        # Take the instruction supplied by OUT EXEC or MOV EXEC, if any. Please refer to the Forced
-        # and EXEC'd Instructions section (3.5.7) within the RP2040 Datasheet for more details.
-        exec_opcode = current_state.exec_opcode
-        if exec_opcode is not None:
-            current_state = replace(current_state, exec_opcode=None)
-
-        (side_set_value, delay_value) = _extract_delay_and_side_set_from_opcode(
-            opcode, side_set_count, side_set_opt
-        )
-
-        instruction = new_instruction_decoder.decode(opcode)
-
-        emulation = (
-            old_instruction_decoder.create_emulation(instruction)
-            if instruction
-            else old_instruction_decoder.decode(opcode)
-        )
-
-        if emulation is None:
+        if machine.begin_step() and stop_when(machine.next_opcode, machine.state):
             return
 
-        condition_met = emulation.condition(current_state)
-        if condition_met:
-            # Stall the state machine if it attempts to fill an empty OSR and execute 'OUT' within
-            # the same clock cycle. Please refer to the Autopull Details section (3.4.5.2) within
-            # the RP2040 Datasheet for more details.
-            if (
-                isinstance(instruction, OutInstruction)
-                and auto_pull
-                and current_state.output_shift_register.counter >= pull_threshold
-            ):
-                new_state = None
+        if not machine.complete_step():
+            return
 
-            # Do nothing if it attempts to execute 'PULL' when the OSR is already full. Please refer
-            # to the Autopull Details section (3.5.4.2) in the RP2040 Datasheet for more details.
-            elif (
-                isinstance(instruction, PullInstruction)
-                and auto_pull
-                and current_state.output_shift_register.counter == 0
-            ):
-                new_state = current_state
-            else:
-                new_state = emulation.emulate(current_state)
-
-            # Stall the state machine if it attempts to automatically push the contents of the ISR
-            # into a full FIFO. The shift is discarded because the same instruction gets executed
-            # again on the next clock cycle. Please refer to the Autopush Details section (3.5.4.1)
-            # within the RP2040 Datasheet for more details.
-            if (
-                new_state is not None
-                and isinstance(instruction, InInstruction)
-                and auto_push
-                and new_state.input_shift_register.counter >= push_threshold
-                and len(new_state.receive_fifo) >= receive_fifo_depth
-            ):
-                new_state = None
-
-            if new_state is not None:
-                current_state = new_state
-                stalled = False
-            else:
-                stalled = True
-
-        # An 'OUT' only refills the OSR within the same clock cycle upon reaching the threshold
-        # exactly. The refill takes place on the next clock cycle when it shifts out more than that.
-        # This was measured on the RP2040 and differs from the pseudocode in its datasheet.
-        refill_postponed = (
-            isinstance(instruction, OutInstruction)
-            and not stalled
-            and (delay_value == 0 or step_delays)
-            and current_state.output_shift_register.counter > pull_threshold
-        )
-
-        current_state = _apply_side_effects(
-            instruction,
-            opcode,
-            current_state,
-            auto_push,
-            push_threshold,
-            auto_pull and not refill_postponed,
-            pull_threshold,
-            receive_fifo_depth,
-        )
-
-        # TODO: Check that the following still applies when an instruction is stalled
-        if side_set_count > 0 and side_set_value is not None:
-            apply_side_set = (
-                _apply_side_set_to_pin_directions
-                if side_set_pindirs
-                else _apply_side_set_to_pin_values
-            )
-            current_state = apply_side_set(
-                current_state, side_set_base, side_set_count, side_set_value
-            )
-
-        current_state = _drive_output_pins(current_state)
-
-        if stalled:
-            # Keep the supplied instruction, if any, until it completes
-            if exec_opcode is not None:
-                current_state = replace(current_state, exec_opcode=exec_opcode)
-        else:
-            # The program counter does not advance for supplied instructions. IRQ WAIT advances it
-            # before it starts to wait.
-            if exec_opcode is None and not waiting_for_irq:
-                current_state = _advance_program_counter(
-                    emulation, condition_met, wrap_target, wrap_top, current_state
-                )
-
-            # This includes the delay cycles of OUT EXEC and MOV EXEC, which take place before the
-            # supplied instruction gets executed. The RP2040 Datasheet states that they are ignored
-            # but this was found not to be the case when measured on the hardware.
-            # Those of IRQ WAIT take place once it has finished waiting.
-            if current_state.irq_wait_opcode is None:
-                if step_delays:
-                    current_state = replace(current_state, delay_cycles=delay_value)
-                else:
-                    current_state = _apply_delay_value(delay_value, current_state)
-
-        current_state = replace(current_state, clock=current_state.clock + 1)
-
-        if input_synchronizer:
-            input_synchronizer.record(previous_state.clock + 1, current_state)
-
-        yield (previous_state, current_state)
-
-
-def _next_opcode(opcodes: List[int], state: State) -> int:
-    if state.irq_wait_opcode is not None:
-        return state.irq_wait_opcode
-
-    if state.exec_opcode is not None:
-        return state.exec_opcode
-
-    return opcodes[state.program_counter]
+        yield (previous_state, machine.state)
 
 
 def _normalize_input_source(
@@ -516,130 +248,3 @@ def _get_input_source_parameter_type(input_source: Callable):
     parameter_type = parameters[0].annotation
 
     return parameter_type if parameter_type != inspect._empty else None
-
-
-def _advance_program_counter(
-    emulation: Emulation,
-    condition_met: bool,
-    wrap_bottom: int,
-    wrap_top: int,
-    state: State,
-) -> State:
-    if state.program_counter == wrap_top:
-        new_pc = wrap_bottom
-    else:
-        # There are 32 addresses, with the last one being followed by the first
-        new_pc = (state.program_counter + 1) & 0x1F
-
-    match emulation.program_counter_advance:
-        case ProgramCounterAdvance.ALWAYS:
-            return replace(state, program_counter=new_pc)
-        case ProgramCounterAdvance.WHEN_CONDITION_MET if condition_met:
-            return replace(state, program_counter=new_pc)
-        case ProgramCounterAdvance.WHEN_CONDITION_NOT_MET if not condition_met:
-            return replace(state, program_counter=new_pc)
-        case _:
-            return state
-
-
-def _apply_delay_value(delay_value: int, state: State) -> State:
-    return replace(state, clock=state.clock + delay_value)
-
-
-def _apply_side_effects(
-    instruction: Optional[Instruction],
-    opcode: int,
-    state: State,
-    auto_push: bool,
-    push_threshold: int,
-    auto_pull: bool,
-    pull_threshold: int,
-    receive_fifo_depth: int,
-) -> State:
-    if (
-        isinstance(instruction, InInstruction)
-        and auto_push
-        and state.input_shift_register.counter >= push_threshold
-        and len(state.receive_fifo) < receive_fifo_depth
-    ):
-        new_receive_fifo = state.receive_fifo.copy()
-        new_receive_fifo.append(state.input_shift_register.contents)
-        new_input_shift_register = ShiftRegister(0, 0)
-
-        state = replace(
-            state,
-            receive_fifo=new_receive_fifo,
-            input_shift_register=new_input_shift_register,
-        )
-    elif (opcode & 0xE0E0) == 0x0040:
-        state = replace(state, x_register=(state.x_register - 1) & 0xFFFF_FFFF)
-    elif (opcode & 0xE0E0) == 0x0080:
-        state = replace(state, y_register=(state.y_register - 1) & 0xFFFF_FFFF)
-
-    # Refill the OSR irrespective of which instruction was executed. Please refer to the Autopull
-    # Details section (3.5.4.2) within the RP2040 Datasheet for more details.
-    if auto_pull:
-        state = _refill_output_shift_register(state, pull_threshold)
-
-    return state
-
-
-def _refill_output_shift_register(state: State, pull_threshold: int) -> State:
-    if state.output_shift_register.counter < pull_threshold or not state.transmit_fifo:
-        return state
-
-    new_transmit_fifo = state.transmit_fifo.copy()
-    new_output_shift_register = ShiftRegister(new_transmit_fifo.popleft(), 0)
-
-    return replace(
-        state,
-        transmit_fifo=new_transmit_fifo,
-        output_shift_register=new_output_shift_register,
-    )
-
-
-def _extract_delay_and_side_set_from_opcode(
-    opcode: int, side_set_count: int, side_set_opt: bool
-) -> Tuple[int | None, int]:
-    combined_values = (opcode >> 8) & 0x1F
-    bits_for_delay = 5 - side_set_count - int(side_set_opt)
-    delay_value = combined_values & ((1 << bits_for_delay) - 1)
-    side_set_value = combined_values >> bits_for_delay
-
-    if side_set_opt:
-        # The most significant bit enables the side-set. Please refer to the Side-set section
-        # (3.5.1) within the RP2040 Datasheet for more details.
-        enabled = side_set_value >> side_set_count
-        side_set_value &= (1 << side_set_count) - 1
-
-        if not enabled:
-            return (None, delay_value)
-
-    return (side_set_value, delay_value)
-
-
-def _apply_side_set_to_pin_directions(
-    state: State, pin_base: int, pin_count: int, pin_directions: int
-) -> State:
-    new_pin_directions = update_bits_32(
-        state.pin_directions, pin_directions, pin_base, pin_count
-    )
-    return replace(state, pin_directions=new_pin_directions)
-
-
-def _apply_side_set_to_pin_values(
-    state: State, pin_base: int, pin_count: int, pin_values: int
-) -> State:
-    return write_pin_values(state, pin_values, pin_base, pin_count)
-
-
-def _drive_output_pins(state: State) -> State:
-    """Updates the pins that are outputs with the values written to them."""
-
-    if state.output_values is None:
-        return state
-
-    masked_outputs = state.output_values & state.pin_directions
-    masked_inputs = state.pin_values & ~state.pin_directions
-
-    return replace(state, pin_values=masked_outputs | masked_inputs)
