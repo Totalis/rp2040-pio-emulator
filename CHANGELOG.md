@@ -24,6 +24,7 @@
 - Fixed `PULL` discarding the contents of a full OSR when auto-pull is enabled - it now does nothing.
 - Fixed `JMP !OSRE`, `PULL IFEMPTY` and `PUSH IFFULL` ignoring the pull and push thresholds.
 - Fixed `MOV` instructions ignoring the bit-reverse operation.
+- Fixed `MOV` instructions copying the value unchanged for the reserved operation - it now gets inverted and bit-reversed.
 - Fixed `MOV` to `PINS` ignoring `out_base` and `out_count`.
 - Fixed pin-sets for `OUT`, `SET` and side-set not wrapping after GPIO 31.
 - Fixed values written to a pin being lost while it is an input and an `input_source` is used - they now appear when the pin becomes an output.

@@ -237,6 +237,38 @@ instructions_to_test = [
         State(x_register=0xA000_0000),
         expected_program_counter=5,
     ),
+    # The reserved operation, which assemblers have no syntax for, both inverts and bit-reverses
+    instruction_param(
+        "mov x (reserved operation) y",
+        0xA03A,
+        State(y_register=0x0000_0001),
+        State(y_register=0x0000_0001, x_register=0x7FFF_FFFF),
+    ),
+    instruction_param(
+        "mov osr (reserved operation) osr",
+        0xA0FF,
+        State(output_shift_register=ShiftRegister(0xDEAD_BEEF, 16)),
+        State(output_shift_register=ShiftRegister(0x0882_4A84, 0)),
+    ),
+    instruction_param(
+        "mov isr (reserved operation) pins",
+        0xA0D8,
+        State(pin_values=0x0000_00FF),
+        State(pin_values=0x0000_00FF, input_shift_register=ShiftRegister(0x00FF_FFFF, 0)),
+    ),
+    instruction_param(
+        "mov pins (reserved operation) x",
+        0xA019,
+        State(x_register=0x0FFF_FFFF),
+        State(x_register=0x0FFF_FFFF, pin_values=0x0000_000F),
+    ),
+    instruction_param(
+        "mov pc (reserved operation) x",
+        0xA0B9,
+        State(x_register=0x5FFF_FFFF),
+        State(x_register=0x5FFF_FFFF),
+        expected_program_counter=5,
+    ),
 ]
 # fmt: on
 
