@@ -37,6 +37,8 @@ class StateMachineControl:
         Instruction supplied by the processor, which has yet to be completed.
     restarting : bool
         Indicates if the state machine is idle during the current cycle because of a restart.
+    clearing_fifos : bool
+        Indicates if both FIFOs get emptied at the end of the current cycle.
     """
 
     enabled: bool = True
@@ -46,6 +48,7 @@ class StateMachineControl:
     clock_extended: bool = False
     direct_opcode: int | None = None
     restarting: bool = False
+    clearing_fifos: bool = False
 
     def __post_init__(self) -> None:
         if not 1 <= self.clock_divider <= 65536:

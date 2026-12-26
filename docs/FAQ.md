@@ -121,6 +121,9 @@ There are some details to be aware of, all of which were measured on the RP2040:
   divider keeps running.
 - `restart()` neither starts a state machine nor changes its program counter. Use
   `execute()` with a `JMP` instruction for the latter.
+- A word gets lost when `restart()` interrupts an instruction that takes it from
+  the transmit FIFO, since the instruction is executed again afterwards.
+- `clear_fifos()` takes effect during the next step.
 - A new clock divider takes effect once the current period has ended.
 - `execute()` does not wait for the clock divider. The instruction takes the place
   of whatever the state machine would have done during that cycle, which happens

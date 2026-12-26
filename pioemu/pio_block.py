@@ -282,6 +282,7 @@ class PioBlock:
         Returns False when it is full, in which case the value is discarded as it is by the hardware.
         """
 
+        self._finish_clearing_fifos(number)
         state = self._state.state_machines[number]
 
         if len(state.transmit_fifo) >= self._configs[number].transmit_fifo_depth:
@@ -300,6 +301,7 @@ class PioBlock:
         Returns None when it is empty.
         """
 
+        self._finish_clearing_fifos(number)
         state = self._state.state_machines[number]
 
         if not state.receive_fifo:
@@ -312,9 +314,15 @@ class PioBlock:
         return value
 
     def clear_fifos(self, number: int) -> None:
-        """Discards the contents of both FIFOs of the given state machine."""
+        """
+        Discards the contents of both FIFOs of the given state machine during the next step.
 
-        self._change_state_machine(number, transmit_fifo=deque(), receive_fifo=deque())
+        The hardware clears the FIFOs by joining them for a moment. This makes room in a full receive
+        FIFO at once, so an instruction that has stalled because of that completes during the same step.
+        The word that it pushes is lost too. This was measured on the RP2040.
+        """
+
+        self._change_control(number, clearing_fifos=True)
 
     def start(self, *numbers: int) -> None:
         """Makes the given state machines run their program, or all of them when there are none given."""
@@ -341,12 +349,20 @@ class PioBlock:
         because of IRQ WAIT and any instruction supplied by OUT EXEC, MOV EXEC or execute(). The
         program counter, scratch registers and contents of the output shift register remain, and so
         does whether the state machine is running, in which case it is idle for one cycle.
+
+        The instruction that would have been executed during that cycle still accesses the FIFOs, and
+        so do auto-pull and auto-push. It has no other effect and gets executed again afterwards, so a
+        word taken from the transmit FIFO is lost. This was measured on the RP2040.
         """
 
         for number in numbers or self._configs:
             state = self._state.state_machines[number]
+            result = self._preview_step(number)
+
             self._change_state_machine(
                 number,
+                transmit_fifo=result.transmit_fifo,
+                receive_fifo=result.receive_fifo,
                 input_shift_register=ShiftRegister(0, 0),
                 output_shift_register=ShiftRegister(
                     state.output_shift_register.contents, 32
@@ -406,14 +422,10 @@ class PioBlock:
 
         before = self._state
         pin_values = before.pin_values
-        oldest, older, previous = before.pin_history
-        bypass = self._input_sync_bypass
+        _, older, previous = before.pin_history
 
         self._next_controls = {}
-
-        # Please refer to InputSynchronizer for an explanation of these delays
-        self._mapped_pins = (oldest & ~bypass) | (previous & bypass)
-        self._direct_pins = (older & ~bypass) | (pin_values & bypass)
+        self._sample_pins()
 
         cycles = {
             number: self._step_state_machine(
@@ -448,7 +460,11 @@ class PioBlock:
                 pin_directions=pin_directions,
                 irq_flags=(before.irq_flags & ~irq_flags_cleared) | irq_flags_set,
                 state_machines={
-                    number: machine.state
+                    number: (
+                        _without_fifo_contents(machine.state)
+                        if before.controls[number].clearing_fifos
+                        else machine.state
+                    )
                     for number, machine in self._state_machines.items()
                 },
                 controls=self._next_controls,
@@ -458,17 +474,74 @@ class PioBlock:
 
         return BlockCycle(before=before, after=self._state, state_machines=cycles)
 
+    def _sample_pins(self) -> None:
+        """Obtains the pin values that are seen by instructions during the current clock cycle."""
+
+        oldest, older, previous = self._state.pin_history
+        bypass = self._input_sync_bypass
+
+        # Please refer to InputSynchronizer for an explanation of these delays
+        self._mapped_pins = (oldest & ~bypass) | (previous & bypass)
+        self._direct_pins = (older & ~bypass) | (self._state.pin_values & bypass)
+
+    def _preview_step(self, number: int) -> State:
+        """Returns what the state of a state machine would be after the next step."""
+
+        state = self._state.state_machines[number]
+        control = self._state.controls[number]
+        machine = self._state_machines[number]
+
+        if control.direct_opcode is not None:
+            machine.state = replace(
+                state,
+                exec_opcode=control.direct_opcode,
+                delay_cycles=0,
+                irq_wait_opcode=None,
+            )
+        elif (
+            control.enabled
+            and control.is_clocked(self._state.clock)
+            and not control.restarting
+            and not self._is_without_instruction(state)
+        ):
+            machine.state = state
+        else:
+            return state
+
+        self._sample_pins()
+        machine.complete_step()
+
+        return machine.state
+
+    def _is_without_instruction(self, state: State) -> bool:
+        return (
+            state.program_counter >= len(self._opcodes)
+            and state.delay_cycles == 0
+            and state.exec_opcode is None
+            and state.irq_wait_opcode is None
+        )
+
     def _step_state_machine(
         self, number: int, state: State, control: StateMachineControl
     ) -> StateMachineCycle:
+        config = self._configs[number]
+
+        if (
+            control.clearing_fifos
+            and not config.fifo_join_rx
+            and len(state.receive_fifo) >= config.receive_fifo_depth > 0
+        ):
+            # Make room for another word. The others are discarded at the end of the step anyway.
+            state = replace(state, receive_fifo=deque(list(state.receive_fifo)[1:]))
+
         machine = self._state_machines[number]
         machine.state = state
 
         self._next_controls[number] = control.advance_clock(self._state.clock)
 
-        if control.restarting:
+        if control.restarting or control.clearing_fifos:
             self._next_controls[number] = replace(
-                self._next_controls[number], restarting=False
+                self._next_controls[number], restarting=False, clearing_fifos=False
             )
 
         if control.direct_opcode is not None:
@@ -487,12 +560,7 @@ class PioBlock:
             machine.end_irq_wait()
             return _IDLE_CYCLES[idle]
 
-        if (
-            state.program_counter >= len(self._opcodes)
-            and state.delay_cycles == 0
-            and state.exec_opcode is None
-            and state.irq_wait_opcode is None
-        ):
+        if self._is_without_instruction(state):
             raise EmulationError(
                 f"State machine {number} has no instruction at address {state.program_counter}"
             )
@@ -529,9 +597,9 @@ class PioBlock:
 
     def _execute_directly(self, number: int, opcode: int) -> StateMachineCycle:
         machine = self._state_machines[number]
-        machine.end_irq_wait()
         state = machine.state
 
+        # An earlier IRQ WAIT does not end meanwhile, not even when its flag has been cleared
         machine.state = replace(
             state, exec_opcode=opcode, delay_cycles=0, irq_wait_opcode=None
         )
@@ -583,6 +651,15 @@ class PioBlock:
         states[number] = replace(states[number], **changes)
         self._state = replace(self._state, state_machines=states)
 
+    def _finish_clearing_fifos(self, number: int) -> None:
+        """Clears the FIFOs now, since the processor accesses them after having done so."""
+
+        if self._state.controls[number].clearing_fifos:
+            self._change_control(number, clearing_fifos=False)
+            self._change_state_machine(
+                number, transmit_fifo=deque(), receive_fifo=deque()
+            )
+
     def _change_control(self, number: int, **changes: Any) -> None:
         controls = dict(self._state.controls)
         controls[number] = replace(controls[number], **changes)
@@ -615,3 +692,7 @@ def _synchronize(state: BlockState) -> BlockState:
         },
         pin_history=state.pin_history or (pin_values,) * 3,
     )
+
+
+def _without_fifo_contents(state: State) -> State:
+    return replace(state, transmit_fifo=deque(), receive_fifo=deque())
