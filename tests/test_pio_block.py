@@ -180,6 +180,54 @@ def test_outputs_are_seen_by_other_state_machine():
     assert x_register_series == [0, 0, 0, 0, 1, 1]
 
 
+@pytest.mark.parametrize("bypass", [0, 1, 2])
+@pytest.mark.parametrize(
+    "opcode, sees_low",
+    [
+        pytest.param(0x2020, lambda cycle: _advanced(cycle), id="wait 0 pin 0"),
+        pytest.param(0x2000, lambda cycle: _advanced(cycle), id="wait 0 gpio 0"),
+        pytest.param(0x00C2, lambda cycle: _advanced(cycle), id="jmp pin, 2"),
+        pytest.param(
+            0xA020,
+            lambda cycle: cycle.after.state_machines[0].x_register == 0,
+            id="mov x, pins",
+        ),
+    ],
+)
+def test_visible_pins_are_those_that_the_instruction_sees(opcode, sees_low, bypass):
+    seen = set()
+
+    for changed_at in range(1, 8):  # The last one is after the instruction
+        block = PioBlock(
+            [NOP] * 6 + [opcode, NOP, NOP],
+            [StateMachineConfig()],
+            initial_state=BlockState(input_values=1),
+            input_sync_bypass=bypass,
+        )
+
+        for clock in range(6):
+            if clock == changed_at:
+                block.set_inputs(0)
+            block.step()
+
+        if changed_at == 6:
+            block.set_inputs(0)
+
+        before = block.state
+        visible = block.get_visible_pins(opcode)
+
+        assert block.state is before
+        assert sees_low(block.step()) == (visible & 1 == 0)
+        seen.add(visible & 1)
+
+    assert seen == {0, 1}
+
+
+def _advanced(cycle: BlockCycle) -> bool:
+    before, after = (s.state_machines[0] for s in (cycle.before, cycle.after))
+    return after.program_counter == before.program_counter + 1
+
+
 def test_inputs_do_not_affect_outputs():
     block = PioBlock(
         [NOP],
