@@ -12,9 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from collections import deque
-from dataclasses import replace
 from typing import Callable, Deque, Tuple
 
+from .replacement import replace
 from .state import State
 
 

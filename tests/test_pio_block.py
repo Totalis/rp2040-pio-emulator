@@ -295,6 +295,24 @@ def test_state_is_not_changed_by_later_steps():
     assert list(saved.state_machines[0].transmit_fifo) == [1]
 
 
+@pytest.mark.parametrize("out_sticky", [False, True])
+def test_returning_to_state_with_other_pin_values(out_sticky: bool):
+    block = PioBlock(
+        [0xA000],  # mov pins, pins
+        [StateMachineConfig(in_base=8, out_count=8, out_sticky=out_sticky)],
+        initial_state=BlockState(pin_directions=0xFF),
+        input_sync_bypass=0xFFFF,
+    )
+    block.set_inputs(0x1200)
+    run(block, 5)
+    saved = block.state
+
+    for value in (0x12, 0x34, 0x56):
+        block.state = replace(saved, pin_history=(value << 8,) * 3)
+        block.step()
+        assert block.state.output_values == value
+
+
 def test_address_without_instruction():
     block = PioBlock(
         [0xE021, 0x0007],  # set x, 1 / jmp 7

@@ -20,6 +20,7 @@
 - Optional emulation of the delay before instructions see changes to the GPIO pins, including bypassing of the input synchronizers.
 
 ### Changed
+- `emulate()` and `PioBlock` are several times faster.
 - Fixed program wrapping when `wrap_top` is zero - it was treated as if it had not been specified.
 - Fixed delay cycles being skipped when `PULL IFEMPTY` or `PUSH IFFULL` has nothing to do.
 - Fixed corruption of data by auto-push when the RX FIFO is full - `IN` now stalls upon reaching the push threshold.

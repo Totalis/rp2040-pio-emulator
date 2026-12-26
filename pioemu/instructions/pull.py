@@ -11,8 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from dataclasses import replace
 from ..conditions import transmit_fifo_empty
+from ..replacement import replace
 from ..shift_register import ShiftRegister
 from ..state import State
 
