@@ -359,6 +359,21 @@ class PioBlock:
 
         self._change(input_values=input_values & 0xFFFF_FFFF)
 
+    def get_visible_pins(self, opcode: int) -> int:
+        """
+        Returns the values of the GPIO pins that the given instruction would see during the next step.
+
+        These are how the pins were a few cycles ago, depending on the instruction. Bit 0 is always
+        GPIO 0, because in_base has yet to be applied.
+        """
+
+        self._sample_pins()
+
+        is_wait_gpio = opcode & 0xE060 == 0x2000
+        is_jmp_pin = opcode & 0xE0E0 == 0x00C0
+
+        return self._direct_pins if is_wait_gpio or is_jmp_pin else self._mapped_pins
+
     def set_irq_flags(self, flags: int) -> None:
         """Sets the IRQ flags within the given bit mask, as the processor would."""
 

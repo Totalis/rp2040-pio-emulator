@@ -73,7 +73,9 @@ A state never changes once obtained, so keep `block.state` and assign it later t
 go back to that moment.
 
 Unlike `emulate()`, a `PioBlock` always emulates delay cycles separately and
-always includes the delay before changes to the GPIO pins are seen.
+always includes the delay before changes to the GPIO pins are seen. Use
+`get_visible_pins()` for the values that an instruction would see during the next
+step.
 
 State machines run at the frequency of the system clock, unless their settings
 have a `clock_divider`. All of the state machines and dividers start together,
