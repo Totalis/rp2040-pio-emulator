@@ -27,4 +27,4 @@ from .shift_register import ShiftRegister
 from .state import State
 from .state_machine_config import StateMachineConfig
 from .state_machine_control import StateMachineControl
-from .writes import Writes
+from .writes import PinWrite, Writes

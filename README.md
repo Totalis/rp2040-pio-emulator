@@ -66,9 +66,6 @@ This software is under development and currently has limitations - the notable o
 1. `emulate()` runs a single State Machine. Use a `PioBlock` for up to four of
    them, as shown in the [FAQ](./docs/FAQ.md#how-can-several-state-machines-be-emulated).
 
-1. The program and the settings of a `PioBlock`, other than the clock dividers,
-   cannot be changed while it is running.
-
 ## Thanks To
 * [aaronjamt](https://github.com/aaronjamt) for contributing features and fixes.
 * [Josverl](https://github.com/Josverl) for contributing features.

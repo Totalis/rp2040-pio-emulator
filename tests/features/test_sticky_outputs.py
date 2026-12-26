@@ -309,6 +309,34 @@ def test_emulate_inline_enable(data: int, expected_values: int):
     assert state.pin_values == expected_values
 
 
+@pytest.mark.parametrize(
+    "settings",
+    [{}, STICKY, INLINE, INLINE | STICKY],
+    ids=lambda settings: str(settings),
+)
+@pytest.mark.parametrize("input_delay", [False, True])
+def test_input_source_is_not_invoked_more_often(settings: Dict, input_delay: bool):
+    def count_invocations(destination: int, **settings) -> int:
+        clocks: List[int] = []
+
+        def input_source(clock: int) -> int:
+            clocks.append(clock)
+            return 0xFFFF_FFFF
+
+        for _ in emulate(
+            [0xA000 | destination << 5],  # mov pins, pins or mov x, pins
+            input_source=input_source,
+            input_delay=input_delay,
+            stop_when=clock_cycles_reached(6),
+            **settings,
+        ):
+            pass
+
+        return len(clocks)
+
+    assert count_invocations(0, **settings) == count_invocations(1)
+
+
 @pytest.mark.parametrize("out_en_sel", [-1, 32])
 def test_validation(out_en_sel: int):
     with pytest.raises(ValueError, match="out_en_sel"):

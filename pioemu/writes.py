@@ -15,6 +15,26 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True, kw_only=True)
+class PinWrite:
+    """
+    A write to the pins by an OUT, MOV or SET instruction, before the pin mapping is applied.
+
+    Attributes
+    ----------
+    data : int
+        Data of the instruction, of which the least significant bit is for the first pin.
+    uses_set_pins : bool
+        Uses the pin mapping of SET instructions when True, or the one of OUT instructions when False.
+    to_directions : bool
+        Writes to the pin directions when True and to the pin values when False.
+    """
+
+    data: int
+    uses_set_pins: bool = False
+    to_directions: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
 class Writes:
     """
     What a state machine wrote to the parts that it shares with others during a clock cycle.
