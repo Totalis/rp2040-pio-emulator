@@ -66,8 +66,8 @@ This software is under development and currently has limitations - the notable o
 1. `emulate()` runs a single State Machine. Use a `PioBlock` for up to four of
    them, as shown in the [FAQ](./docs/FAQ.md#how-can-several-state-machines-be-emulated).
 
-1. The clock dividers of a `PioBlock` cannot be changed while it is running, and
-   its State Machines cannot be stopped or restarted individually.
+1. The program and the settings of a `PioBlock`, other than the clock dividers,
+   cannot be changed while it is running.
 
 1. The `OUT_STICKY` and `INLINE_OUT_EN` settings are not supported.
 

@@ -23,8 +23,10 @@ from pioemu import (
     BlockState,
     EmulationError,
     PioBlock,
+    ShiftRegister,
     State,
     StateMachineConfig,
+    StateMachineControl,
     clock_cycles_reached,
     emulate,
 )
@@ -402,3 +404,317 @@ def test_side_set_of_stalled_instruction_is_only_repeated_when_clocked():
     )
 
     assert [c.after.output_values for c in run(block, 6)] == [1, 0, 0, 1, 0, 0]
+
+
+COUNT = [0xE000 | value for value in range(1, 17)]  # set pins, 1 .. set pins, 16
+
+
+def outputs(block: PioBlock, clock_cycles: int) -> List[int]:
+    return [cycle.after.output_values for cycle in run(block, clock_cycles)]
+
+
+def activities(block: PioBlock, clock_cycles: int) -> List[Activity]:
+    return [cycle.state_machines[0].activity for cycle in run(block, clock_cycles)]
+
+
+def test_stop_and_start():
+    block = PioBlock([0xE101, 0xE002], [StateMachineConfig()])  # set pins, 1 [1] / 2
+    block.step()
+
+    block.stop()
+    assert activities(block, 3) == [Activity.STOPPED] * 3
+    assert block.state.state_machines[0].delay_cycles == 1
+
+    block.start()
+    assert activities(block, 2) == [Activity.DELAY, Activity.EXECUTED]
+    assert block.state.output_values == 2
+
+
+def test_only_the_given_state_machines_are_stopped():
+    block = PioBlock([NOP], [StateMachineConfig()] * 3)
+
+    block.stop(0, 2)
+
+    assert [c.activity for c in block.step().state_machines.values()] == [
+        Activity.STOPPED,
+        Activity.EXECUTED,
+        Activity.STOPPED,
+    ]
+
+
+def test_clock_divider_runs_while_stopped():
+    block = PioBlock(COUNT, [StateMachineConfig(clock_divider=4)])
+    block.stop()
+    run(block, 6)
+
+    block.start()
+
+    assert outputs(block, 7) == [0, 0, 1, 1, 1, 1, 2]
+
+
+def test_irq_wait_ends_while_stopped():
+    block = PioBlock(
+        [0xC020, 0xE001], [StateMachineConfig()]
+    )  # irq wait 0 / set pins, 1
+    run(block, 2)
+
+    block.stop()
+    block.clear_irq_flags(0b1)
+    block.step()
+    block.set_irq_flags(0b1)
+    block.start()
+
+    assert outputs(block, 1) == [1]
+
+
+def test_restart():
+    state = State(
+        program_counter=1,
+        x_register=2,
+        y_register=3,
+        input_shift_register=ShiftRegister(4, 5),
+        output_shift_register=ShiftRegister(6, 7),
+        delay_cycles=8,
+        exec_opcode=NOP,
+        irq_wait_opcode=0xC020,
+        transmit_fifo=deque([9]),
+        receive_fifo=deque([10]),
+    )
+    block = PioBlock(
+        COUNT,
+        [StateMachineConfig()],
+        initial_state=BlockState(state_machines={0: state}),
+    )
+    block.execute(0, 0x20C0)  # wait 1 irq 0
+
+    block.restart()
+
+    assert block.state.state_machines[0] == replace(
+        state,
+        input_shift_register=ShiftRegister(0, 0),
+        output_shift_register=ShiftRegister(6, 32),
+        delay_cycles=0,
+        exec_opcode=None,
+        irq_wait_opcode=None,
+        output_values=0,
+    )
+    assert activities(block, 2) == [Activity.RESTARTING, Activity.EXECUTED]
+    assert block.state.output_values == 2
+
+
+def test_restarting_does_not_start():
+    block = PioBlock([NOP], [StateMachineConfig()])
+    block.stop()
+
+    block.restart()
+
+    assert activities(block, 2) == [Activity.STOPPED] * 2
+
+
+def test_set_clock_divider_takes_effect_after_current_period():
+    block = PioBlock(COUNT, [StateMachineConfig(clock_divider=4)])
+    block.step()
+
+    block.set_clock_divider(0, 2)
+
+    assert outputs(block, 8) == [1, 1, 1, 2, 2, 3, 3, 4]
+
+
+def test_restart_clock_dividers():
+    block = PioBlock(
+        [NOP],
+        [StateMachineConfig(clock_divider=3), StateMachineConfig(clock_divider=5)],
+    )
+    run(block, 4)
+
+    block.restart_clock_dividers()
+
+    assert [
+        [c.state_machines[n].activity is Activity.EXECUTED for n in (0, 1)]
+        for c in run(block, 7)
+    ] == [
+        [False, False],
+        [True, True],
+        [False, False],
+        [False, False],
+        [True, False],
+        [False, False],
+        [False, True],
+    ]
+
+
+def test_invalid_clock_divider_is_rejected():
+    block = PioBlock([NOP], [StateMachineConfig()])
+
+    with pytest.raises(ValueError):
+        block.set_clock_divider(0, 0.5)
+
+
+def test_execute_takes_the_place_of_an_instruction():
+    block = PioBlock(COUNT, [StateMachineConfig()])
+    run(block, 2)
+
+    block.execute(0, 0xE71F)  # set pins, 31 [7]
+    cycle = block.step()
+
+    assert cycle.after.output_values == 31
+    assert cycle.state_machines[0].opcode == 0xE71F
+    assert cycle.state_machines[0].address is None
+    assert outputs(block, 2) == [3, 4]
+
+
+def test_execute_takes_the_place_of_a_delay_cycle():
+    block = PioBlock([0xE201, 0xE002], [StateMachineConfig()])  # set pins, 1 [2] / 2
+    block.step()
+
+    block.execute(0, 0xE01F)  # set pins, 31
+
+    assert outputs(block, 4) == [31, 31, 31, 2]
+
+
+def test_execute_does_not_wait_for_clock_divider():
+    block = PioBlock(COUNT, [StateMachineConfig(clock_divider=4)])
+    block.step()
+
+    block.execute(0, 0xE01F)  # set pins, 31
+
+    assert outputs(block, 4) == [31, 31, 31, 2]
+
+
+def test_execute_while_stopped():
+    block = PioBlock(COUNT, [StateMachineConfig()])
+    block.stop()
+
+    block.execute(0, 0x0005)  # jmp 5
+
+    assert activities(block, 2) == [Activity.EXECUTED, Activity.STOPPED]
+    assert block.state.state_machines[0].program_counter == 5
+
+
+def test_execute_stalls_until_complete():
+    block = PioBlock(COUNT, [StateMachineConfig(clock_divider=4)])
+    block.step()
+
+    block.execute(0, 0x80A0)  # pull block
+    assert activities(block, 5) == [Activity.STALLED] * 5
+    block.put(0, 9)
+
+    assert outputs(block, 4) == [1, 1, 2, 2]
+    assert block.state.state_machines[0].output_shift_register == ShiftRegister(9, 0)
+
+
+def test_execute_replaces_stalled_instruction():
+    block = PioBlock(COUNT, [StateMachineConfig()])
+    block.execute(0, 0x80A0)  # pull block
+    block.step()
+
+    block.execute(0, 0xE01F)  # set pins, 31
+
+    assert outputs(block, 2) == [31, 1]
+
+
+def test_restart_discards_stalled_instruction():
+    block = PioBlock(COUNT, [StateMachineConfig()])
+    block.execute(0, 0x80A0)  # pull block
+    block.step()
+
+    block.restart(0)
+
+    assert outputs(block, 2) == [0, 1]
+
+
+def test_execute_with_mov_exec():
+    block = PioBlock(
+        COUNT,
+        [StateMachineConfig(clock_divider=4)],
+        initial_state=BlockState(state_machines={0: State(x_register=0xE01F)}),
+    )
+    block.step()
+
+    block.execute(0, 0xA081)  # mov exec, x
+
+    assert outputs(block, 4) == [1, 31, 31, 2]
+
+
+def test_execute_discards_instruction_supplied_by_program():
+    block = PioBlock(
+        [0xA081, 0xE001],  # mov exec, x / set pins, 1
+        [StateMachineConfig()],
+        initial_state=BlockState(state_machines={0: State(x_register=0xE002)}),
+    )
+    block.step()
+
+    block.execute(0, NOP)
+
+    assert outputs(block, 2) == [0, 1]
+
+
+def test_execute_irq_wait_holds_up_delay_cycles():
+    block = PioBlock([0xE201, 0xE002], [StateMachineConfig()])  # set pins, 1 [2] / 2
+    block.step()
+
+    block.execute(0, 0xC720)  # irq wait 0 [7]
+    assert activities(block, 4) == [Activity.EXECUTED] + [Activity.IRQ_WAIT] * 3
+    block.clear_irq_flags(0b1)
+
+    assert activities(block, 4) == [
+        Activity.IRQ_WAIT,
+        Activity.DELAY,
+        Activity.DELAY,
+        Activity.EXECUTED,
+    ]
+
+
+def test_execute_irq_wait_replaces_flag_of_waiting_program():
+    block = PioBlock([0xC220, 0xE001], [StateMachineConfig()])  # irq wait 0 [2] / 1
+    run(block, 2)
+
+    block.execute(0, 0xC021)  # irq wait 1
+    run(block, 2)
+    block.clear_irq_flags(0b10)
+
+    assert outputs(block, 4) == [0, 0, 0, 1]
+
+
+def test_execute_rejects_invalid_opcode():
+    block = PioBlock([NOP], [StateMachineConfig()])
+
+    with pytest.raises(ValueError):
+        block.execute(0, 0x10000)
+
+
+def test_clear_fifos():
+    block = PioBlock([NOP], [StateMachineConfig()])
+    block.put(0, 1)
+    block.execute(0, 0x8020)  # push block
+    block.step()
+
+    block.clear_fifos(0)
+
+    assert not block.state.state_machines[0].transmit_fifo
+    assert not block.state.state_machines[0].receive_fifo
+
+
+def test_controls_are_part_of_the_state():
+    block = PioBlock(COUNT, [StateMachineConfig(clock_divider=2.5)])
+    run(block, 3)
+    block.execute(0, 0x80A0)  # pull block
+    block.step()
+    state = block.state
+    expected_states = [cycle.after for cycle in run(block, 10)]
+
+    block.stop()
+    block.set_clock_divider(0, 7)
+    block.restart()
+    block.state = state
+
+    assert [cycle.after for cycle in run(block, 10)] == expected_states
+
+
+def test_unknown_controls_are_rejected():
+    with pytest.raises(ValueError):
+        PioBlock(
+            [NOP],
+            [StateMachineConfig()],
+            initial_state=BlockState(controls={1: StateMachineControl()}),
+        )

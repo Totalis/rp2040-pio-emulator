@@ -167,6 +167,15 @@ class StateMachine:
 
         return _next_opcode(self._opcodes, self.state)
 
+    def delay_of(self, opcode: int) -> int:
+        """Returns the number of delay cycles of an instruction."""
+
+        _, delay_value = _extract_delay_and_side_set_from_opcode(
+            opcode, self._config.side_set_count, self._config.side_set_opt
+        )
+
+        return delay_value
+
     def begin_step(self) -> bool:
         """
         Obtains the current pin values and IRQ flags.
@@ -217,16 +226,14 @@ class StateMachine:
         if not self._old_instruction_decoder.irq_wait_finished(self.state):
             return False
 
-        _, delay_value = _extract_delay_and_side_set_from_opcode(
-            self.next_opcode,
-            self._config.side_set_count,
-            self._config.side_set_opt,
-        )
+        delay_value = self.delay_of(self.next_opcode)
 
         self.state = replace(self.state, irq_wait_opcode=None)
 
         if self._step_delays:
-            self.state = replace(self.state, delay_cycles=delay_value)
+            self.state = replace(
+                self.state, delay_cycles=self.state.delay_cycles + delay_value
+            )
         else:
             self._delay_only = delay_value
 
@@ -253,7 +260,9 @@ class StateMachine:
 
             return True
 
-        if current_state.delay_cycles > 0:
+        # IRQ WAIT holds up any remaining delay cycles. There are only some when it was supplied directly
+        # during a delay, please refer to PioBlock.execute().
+        if current_state.delay_cycles > 0 and current_state.irq_wait_opcode is None:
             # The OSR gets refilled during the delay cycles too
             if config.auto_pull:
                 current_state = _refill_output_shift_register(
@@ -409,7 +418,10 @@ class StateMachine:
             # Those of IRQ WAIT take place once it has finished waiting.
             if current_state.irq_wait_opcode is None:
                 if self._step_delays:
-                    current_state = replace(current_state, delay_cycles=delay_value)
+                    current_state = replace(
+                        current_state,
+                        delay_cycles=current_state.delay_cycles + delay_value,
+                    )
                 else:
                     current_state = replace(
                         current_state, clock=current_state.clock + delay_value
