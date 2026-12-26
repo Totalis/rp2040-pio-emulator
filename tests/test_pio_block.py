@@ -502,6 +502,73 @@ def test_restart():
     assert block.state.output_values == 2
 
 
+@pytest.mark.parametrize(
+    "clock_divider, expected_words", [(1, [3]), (2, [2, 3])], ids=["clocked", "skipped"]
+)
+def test_restart_loses_word_of_auto_pull(
+    clock_divider: float, expected_words: List[int]
+):
+    block = PioBlock(
+        [0x6028, NOP],  # out x, 8
+        [
+            StateMachineConfig(
+                auto_pull=True, pull_threshold=4, clock_divider=clock_divider
+            )
+        ],
+        initial_state=BlockState(
+            state_machines={
+                0: State(
+                    output_shift_register=ShiftRegister(0x1234, 0),
+                    transmit_fifo=deque([2, 3]),
+                )
+            }
+        ),
+    )
+    block.step()  # Exceeds the threshold, so that the refill is due the next time
+
+    block.restart()
+
+    state = block.state.state_machines[0]
+    assert state.output_shift_register == ShiftRegister(0x12, 32)
+    assert state.transmit_fifo == deque(expected_words)
+
+
+def test_restart_during_push():
+    block = PioBlock(
+        [0x8020, NOP],  # push block
+        [StateMachineConfig()],
+        initial_state=BlockState(
+            state_machines={0: State(input_shift_register=ShiftRegister(7, 32))}
+        ),
+    )
+
+    block.restart()
+    run(block, 2)
+
+    assert block.state.state_machines[0].receive_fifo == deque([7, 0])
+
+
+def test_restart_during_other_instruction():
+    block = PioBlock(COUNT, [StateMachineConfig()])
+
+    block.restart()
+
+    assert block.state.state_machines[0].program_counter == 0
+    assert outputs(block, 3) == [0, 1, 2]
+
+
+def test_restart_during_stalled_direct_instruction():
+    block = PioBlock([NOP], [StateMachineConfig()])
+    block.stop()
+    block.execute(0, 0x80A0)  # pull block
+    block.step()
+    block.put(0, 1)
+
+    block.restart()
+
+    assert not block.state.state_machines[0].transmit_fifo
+
+
 def test_restarting_does_not_start():
     block = PioBlock([NOP], [StateMachineConfig()])
     block.stop()
@@ -676,6 +743,26 @@ def test_execute_irq_wait_replaces_flag_of_waiting_program():
     assert outputs(block, 4) == [0, 0, 0, 1]
 
 
+def test_irq_wait_does_not_end_during_direct_instruction():
+    block = PioBlock(
+        [0xC020, 0xE001], [StateMachineConfig()]
+    )  # irq wait 0 / set pins, 1
+    block.step()
+
+    block.execute(0, 0x80A0)  # pull block
+    block.step()
+    block.clear_irq_flags(0b1)
+    run(block, 2)
+    block.set_irq_flags(0b1)
+    block.put(0, 1)
+
+    assert activities(block, 3) == [
+        Activity.EXECUTED,
+        Activity.IRQ_WAIT,
+        Activity.IRQ_WAIT,
+    ]
+
+
 def test_execute_rejects_invalid_opcode():
     block = PioBlock([NOP], [StateMachineConfig()])
 
@@ -690,9 +777,41 @@ def test_clear_fifos():
     block.step()
 
     block.clear_fifos(0)
+    block.step()
 
     assert not block.state.state_machines[0].transmit_fifo
     assert not block.state.state_machines[0].receive_fifo
+
+
+def test_clear_fifos_while_stalled_by_full_receive_fifo():
+    block = PioBlock(
+        [0x8020, 0xE001],  # push block / set pins, 1
+        [StateMachineConfig(wrap_target=1)],
+        initial_state=BlockState(
+            state_machines={0: State(receive_fifo=deque([1, 2, 3, 4]))}
+        ),
+    )
+    assert activities(block, 2) == [Activity.STALLED] * 2
+
+    block.clear_fifos(0)
+
+    assert activities(block, 1) == [Activity.EXECUTED]
+    assert not block.state.state_machines[0].receive_fifo
+    assert outputs(block, 1) == [1]
+
+
+def test_fifo_access_after_clearing():
+    block = PioBlock([NOP], [StateMachineConfig()])
+    block.put(0, 1)
+    block.execute(0, 0x8020)  # push block
+    block.step()
+
+    block.clear_fifos(0)
+
+    assert block.get(0) is None
+    assert block.put(0, 2)
+    block.step()
+    assert block.state.state_machines[0].transmit_fifo == deque([2])
 
 
 def test_controls_are_part_of_the_state():
