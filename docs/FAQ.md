@@ -80,6 +80,30 @@ have a `clock_divider`. All of the state machines and dividers start together,
 like when they are enabled with `pio_enable_sm_mask_in_sync()`. A state machine is
 `NOT_CLOCKED` during the cycles that its divider skips.
 
+## What happens when several state machines write to the same pins?
+
+The one with the highest number wins when they do so during the same clock cycle.
+Otherwise, a pin keeps the value that was written last.
+
+With `out_sticky=True`, a state machine repeats its most recent write on every
+clock cycle until it writes something else, so that those with a lower number
+cannot change the pins. This includes `OUT`, `MOV` and `SET` instructions but not
+the side-set. There is only one such write, so writing to the pin directions ends
+the repeated write to the pin values, and the other way around. It continues while
+the state machine is stopped, until it gets restarted.
+
+To let go of the pins again, also use `inline_out_en=True`. The bit of the data
+with the number `out_en_sel` then determines if an `OUT` or `MOV` instruction
+writes to the pins:
+
+```python
+StateMachineConfig(out_count=4, out_sticky=True, inline_out_en=True, out_en_sel=4)
+```
+
+With these settings, `out pins, 5` with the data `0b1_0110` holds four pins at
+`0110`, and with `0b0_0000` it releases them to the other state machines. This does
+not apply to `SET` instructions, which always write to the pins.
+
 ## How can state machines be stopped, restarted or given an instruction?
 
 A `PioBlock` has methods that correspond to what a program running on the

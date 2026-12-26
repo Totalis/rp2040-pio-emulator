@@ -69,8 +69,6 @@ This software is under development and currently has limitations - the notable o
 1. The program and the settings of a `PioBlock`, other than the clock dividers,
    cannot be changed while it is running.
 
-1. The `OUT_STICKY` and `INLINE_OUT_EN` settings are not supported.
-
 ## Thanks To
 * [aaronjamt](https://github.com/aaronjamt) for contributing features and fixes.
 * [Josverl](https://github.com/Josverl) for contributing features.

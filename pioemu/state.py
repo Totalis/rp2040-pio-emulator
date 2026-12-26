@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Deque
 
 from .shift_register import ShiftRegister
+from .writes import Writes
 
 
 @dataclass(frozen=True)
@@ -44,3 +45,5 @@ class State:
     irq_wait_opcode: int | None = None
     # Remaining delay cycles of the previous instruction. Always zero unless these are stepped through.
     delay_cycles: int = 0
+    # Most recent write to the pin values or directions, which out_sticky repeats on each clock cycle
+    sticky_writes: Writes | None = None

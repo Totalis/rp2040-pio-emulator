@@ -38,6 +38,9 @@ def emulate(
     in_base: int = 0,
     out_base: int = 0,
     out_count: int = 32,
+    out_sticky: bool = False,
+    inline_out_en: bool = False,
+    out_en_sel: int = 0,
     set_base: int = 0,
     set_count: int = 5,
     side_set_base: int = 0,
@@ -99,6 +102,17 @@ def emulate(
         First pin to use for OUT instructions.
     out_count : int, optional
         Number of consecutive pins to write for OUT instructions.
+    out_sticky : bool, optional
+        Repeat the most recent write to the pins by an OUT, MOV or SET instruction on each clock cycle
+        when True. This ends the effect of a side-set on the same pins after a single clock cycle. It
+        matters mostly for a PioBlock, in which other state machines write to the same pins.
+    inline_out_en : bool, optional
+        Use one of the data bits of OUT and MOV instructions to determine if they write to the pins
+        when True. A write that is not enabled ends the one repeated by out_sticky. SET instructions
+        always write to the pins.
+    out_en_sel : int, optional
+        Data bit used by inline_out_en, which counts from the least significant one. It is zero when
+        an OUT instruction has fewer bits.
     set_base : int, optional
         First pin to use for SET instructions.
     set_count : int, optional
@@ -182,6 +196,9 @@ def emulate(
             in_base=in_base,
             out_base=out_base,
             out_count=out_count,
+            out_sticky=out_sticky,
+            inline_out_en=inline_out_en,
+            out_en_sel=out_en_sel,
             set_base=set_base,
             set_count=set_count,
             side_set_base=side_set_base,

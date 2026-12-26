@@ -5,6 +5,7 @@
 ### Added
 - `PioBlock` for emulating up to four state machines that share the GPIO pins and IRQ flags, including clock dividers.
 - Methods of `PioBlock` for starting, stopping and restarting its state machines, changing and restarting their clock dividers, executing an instruction directly and clearing the FIFOs.
+- Support for repeating the most recent write to the pins, and for enabling writes through a bit of the data, with `out_sticky`, `inline_out_en` and `out_en_sel`.
 - Support for the `IRQ` instruction and the `IRQ` source of `WAIT` instructions.
 - Optional emulation of `IRQ WAIT` for state machines with a clock divider of two or more through `slow_clock`.
 - Optional emulation of each delay cycle as a separate step through `step_delays`.

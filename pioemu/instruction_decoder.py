@@ -105,6 +105,7 @@ class InstructionDecoder:
         status_sel: int = 0,
         status_n: int = 0,
         receive_fifo_depth: int = 4,
+        out_enable_bit: int | None = None,
     ):
         """
         Parameters
@@ -141,6 +142,8 @@ class InstructionDecoder:
             Number of words that the above FIFO is compared with.
         receive_fifo_depth : int
             Number of words that fit in the receive FIFO.
+        out_enable_bit : int, optional
+            Bit of the data that enables OUT and MOV instructions to write to the pins, if any.
         """
 
         self.shift_isr_method = shift_isr_method
@@ -156,6 +159,7 @@ class InstructionDecoder:
         self.isr_full_condition = partial(input_shift_register_full, push_threshold)
         self.state_machine = state_machine
         self.receive_fifo_depth = receive_fifo_depth
+        self.out_enable_bit = out_enable_bit
 
         self.decoding_functions: List[Callable[[int], Optional[Emulation]]] = [
             lambda _: None,
@@ -392,6 +396,8 @@ class InstructionDecoder:
             partial(write_to_destination, data_supplier),
             program_counter_advance,
             pin_values_mask=self.out_pins_mask if destination == 0 else 0,
+            writes_pins=destination == 0,
+            pin_write_enabled=self._enabled_by(data_supplier),
         )
 
     def _decode_in(self, instruction: InInstruction) -> Emulation:
@@ -444,6 +450,12 @@ class InstructionDecoder:
             pin_directions_mask=(
                 self.out_pins_mask if instruction.destination == 4 else 0
             ),
+            writes_pins=instruction.destination in (0, 4),
+            pin_write_enabled=self._enabled_by(
+                lambda state: shift_from_osr(
+                    self.shift_osr_method, instruction.bit_count, state
+                )[1]
+            ),
         )
 
     def _decode_set(self, opcode: int) -> Optional[Emulation]:
@@ -459,6 +471,8 @@ class InstructionDecoder:
             ProgramCounterAdvance.ALWAYS,
             pin_values_mask=self.set_pins_mask if destination == 0 else 0,
             pin_directions_mask=self.set_pins_mask if destination == 4 else 0,
+            # The enable bit does not apply to SET, as measured on the RP2040
+            writes_pins=destination in (0, 4),
         )
 
     def _decode_pull(self, instruction: PullInstruction) -> Emulation:
@@ -517,6 +531,18 @@ class InstructionDecoder:
             partial(stall_unless_predicate_met, observed_condition),
             ProgramCounterAdvance.ALWAYS,
         )
+
+    def _enabled_by(
+        self, data_supplier: Callable[[State], int]
+    ) -> Callable[[State], bool] | None:
+        """Makes a function which returns the bit of the data that enables writing to the pins."""
+
+        enable_bit = self.out_enable_bit
+
+        if enable_bit is None:
+            return None
+
+        return lambda state: bool(data_supplier(state) >> enable_bit & 1)
 
     def _using_observed_pins(
         self, function: Callable[[State], T], mapped: bool = True
