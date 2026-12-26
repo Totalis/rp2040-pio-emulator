@@ -13,7 +13,6 @@
 # limitations under the License.
 from collections import deque
 from dataclasses import FrozenInstanceError
-from typing import List
 
 import pytest
 
@@ -143,34 +142,3 @@ def test_config_is_immutable():
 )
 def test_receive_fifo_depth(config: StateMachineConfig, depth: int):
     assert config.receive_fifo_depth == depth
-
-
-@pytest.mark.parametrize(
-    "clock_divider, expected_cycles",
-    [  # Measured on the RP2040
-        (1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        (2, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18]),
-        (1.5, [0, 1, 2, 4, 5, 7, 8, 10, 11, 13]),
-        (2.5, [0, 2, 4, 7, 9, 12, 14, 17, 19, 22]),
-        (1.25, [0, 1, 2, 3, 4, 6, 7, 8, 9, 11]),
-        (1 + 255 / 256, [0, 1, 2, 4, 6, 8, 10, 12, 14, 16]),
-        (3 + 200 / 256, [0, 3, 6, 10, 14, 18, 21, 25, 29, 33]),
-        (25.3, [0, 25, 50, 75, 100, 126, 151, 176, 202, 227]),
-    ],
-)
-def test_clock_divider(clock_divider: float, expected_cycles: List[int]):
-    config = StateMachineConfig(clock_divider=clock_divider)
-
-    clocked = [clock for clock in range(300) if config.is_clocked(clock)]
-
-    assert clocked[:10] == expected_cycles
-
-
-def test_largest_clock_divider():
-    config = StateMachineConfig(clock_divider=65536)
-
-    assert [n for n in (0, 1, 65535, 65536, 131072) if config.is_clocked(n)] == [
-        0,
-        65536,
-        131072,
-    ]

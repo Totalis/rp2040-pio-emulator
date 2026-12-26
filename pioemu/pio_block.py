@@ -11,13 +11,16 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from collections import deque
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
+from .shift_register import ShiftRegister
 from .state import State
 from .state_machine import StateMachine
 from .state_machine_config import StateMachineConfig
+from .state_machine_control import StateMachineControl
 from .writes import NO_WRITES, Writes
 
 
@@ -45,6 +48,8 @@ class BlockState:
     state_machines : Mapping[int, State]
         State of each state machine by its number. The GPIO pins and IRQ flags within these are always
         the same as those of the block.
+    controls : Mapping[int, StateMachineControl]
+        What the processor controls for each state machine, by its number.
     pin_history : Tuple[int, ...]
         Values that were present on the GPIO pins during the last three clock cycles, oldest first.
         State machines see the pins this late. When empty, the pins are taken to have had their
@@ -57,6 +62,7 @@ class BlockState:
     pin_directions: int = 0
     irq_flags: int = 0
     state_machines: Mapping[int, State] = field(default_factory=dict)
+    controls: Mapping[int, StateMachineControl] = field(default_factory=dict)
     pin_history: Tuple[int, ...] = ()
 
     @property
@@ -76,6 +82,8 @@ class Activity(Enum):
     IRQ_WAIT = auto()  # Waiting for the flag of an IRQ WAIT instruction to be cleared
     DELAY = auto()
     NOT_CLOCKED = auto()  # Skipped by the clock divider
+    STOPPED = auto()
+    RESTARTING = auto()  # Idle because of a restart
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -91,7 +99,7 @@ class StateMachineCycle:
         Opcode of the instruction, or None when there is none, such as for a delay cycle.
     address : int, optional
         Address of the instruction. This is also None while waiting because of IRQ WAIT and when the
-        instruction was supplied by OUT EXEC or MOV EXEC.
+        instruction was supplied by OUT EXEC, MOV EXEC or execute().
     writes : Writes
         What was written to the GPIO pins and IRQ flags.
     """
@@ -102,9 +110,12 @@ class StateMachineCycle:
     writes: Writes
 
 
-_NOT_CLOCKED = StateMachineCycle(
-    activity=Activity.NOT_CLOCKED, opcode=None, address=None, writes=NO_WRITES
-)
+_IDLE_CYCLES = {
+    activity: StateMachineCycle(
+        activity=activity, opcode=None, address=None, writes=NO_WRITES
+    )
+    for activity in (Activity.NOT_CLOCKED, Activity.STOPPED, Activity.RESTARTING)
+}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -133,7 +144,10 @@ class PioBlock:
     and IRQ flags.
 
     Each step is a single cycle of the system clock. State machines with a clock divider only run during
-    some of them, with the dividers having been restarted together at clock cycle zero.
+    some of them. The dividers start together, and keep running while a state machine is stopped.
+
+    All state machines are running to begin with. Methods that control them, such as stop(), take effect
+    from the next step. Several of them may be called in between two steps.
 
     Changes to the GPIO pins are seen as late as they are on the hardware: three cycles of the system
     clock for incoming signals and four for outputs, or one fewer for JMP PIN and WAIT GPIO.
@@ -156,7 +170,7 @@ class PioBlock:
             Settings of the state machines, either starting from number 0 or by their number.
         initial_state : BlockState, optional
             Initial values to use. State machines that are left out begin with an empty State at the
-            start address within their settings.
+            start address within their settings, or with the clock divider of these.
         input_sync_bypass : int, optional
             Bit mask of the GPIO pins with bypassed input synchronizers, whose changes are seen two
             clock cycles sooner.
@@ -192,6 +206,9 @@ class PioBlock:
         self._mapped_pins = 0
         self._direct_pins = 0
 
+        # Controls at the end of the current step
+        self._next_controls: Dict[int, StateMachineControl] = {}
+
         states = {
             number: State(program_counter=config.start)
             for number, config in self._configs.items()
@@ -200,6 +217,15 @@ class PioBlock:
 
         if states.keys() != self._configs.keys():
             raise ValueError("PioBlock() initial_state has an unknown state machine")
+
+        controls = {
+            number: StateMachineControl(clock_divider=config.clock_divider)
+            for number, config in self._configs.items()
+        }
+        controls.update(initial_state.controls)
+
+        if controls.keys() != self._configs.keys():
+            raise ValueError("PioBlock() initial_state has unknown controls")
 
         self._state_machines = {
             number: StateMachine(
@@ -213,7 +239,9 @@ class PioBlock:
             for number, config in self._configs.items()
         }
 
-        self._state = _synchronize(replace(initial_state, state_machines=states))
+        self._state = _synchronize(
+            replace(initial_state, state_machines=states, controls=controls)
+        )
 
     @property
     def state(self) -> BlockState:
@@ -225,7 +253,9 @@ class PioBlock:
 
     @state.setter
     def state(self, state: BlockState) -> None:
-        if state.state_machines.keys() != self._configs.keys():
+        if not (
+            state.state_machines.keys() == state.controls.keys() == self._configs.keys()
+        ):
             raise ValueError("The state is for different state machines")
 
         self._state = _synchronize(state)
@@ -281,6 +311,91 @@ class PioBlock:
 
         return value
 
+    def clear_fifos(self, number: int) -> None:
+        """Discards the contents of both FIFOs of the given state machine."""
+
+        self._change_state_machine(number, transmit_fifo=deque(), receive_fifo=deque())
+
+    def start(self, *numbers: int) -> None:
+        """Makes the given state machines run their program, or all of them when there are none given."""
+
+        for number in numbers or self._configs:
+            self._change_control(number, enabled=True)
+
+    def stop(self, *numbers: int) -> None:
+        """
+        Stops the given state machines, or all of them when there are none given.
+
+        They remain as they are until started again, including during a delay. Instructions supplied to
+        execute() still run.
+        """
+
+        for number in numbers or self._configs:
+            self._change_control(number, enabled=False)
+
+    def restart(self, *numbers: int) -> None:
+        """
+        Restarts the given state machines, or all of them when there are none given.
+
+        This clears the input shift register, both shift counters, the remaining delay cycles, waiting
+        because of IRQ WAIT and any instruction supplied by OUT EXEC, MOV EXEC or execute(). The
+        program counter, scratch registers and contents of the output shift register remain, and so
+        does whether the state machine is running, in which case it is idle for one cycle.
+        """
+
+        for number in numbers or self._configs:
+            state = self._state.state_machines[number]
+            self._change_state_machine(
+                number,
+                input_shift_register=ShiftRegister(0, 0),
+                output_shift_register=ShiftRegister(
+                    state.output_shift_register.contents, 32
+                ),
+                delay_cycles=0,
+                exec_opcode=None,
+                irq_wait_opcode=None,
+            )
+            self._change_control(number, direct_opcode=None, restarting=True)
+
+    def set_clock_divider(self, number: int, clock_divider: float) -> None:
+        """
+        Changes the clock divider of the given state machine, from the end of its current period.
+
+        Follow this by restart_clock_dividers() for it to take effect without waiting for that.
+        """
+
+        self._change_control(number, clock_divider=clock_divider)
+
+    def restart_clock_dividers(self, *numbers: int) -> None:
+        """
+        Restarts the clock dividers of the given state machines, or of all of them when there are none
+        given. They skip the next step and begin a new period with the one after it, and so run in sync
+        with each other.
+        """
+
+        controls = dict(self._state.controls)
+        for number in numbers or self._configs:
+            controls[number] = controls[number].restart_clock_divider(self._state.clock)
+
+        self._state = replace(self._state, controls=controls)
+
+    def execute(self, number: int, opcode: int) -> None:
+        """
+        Makes the given state machine execute an instruction during the next step, even when it is
+        stopped or skipped by its clock divider.
+
+        The instruction takes the place of what the state machine would have done, which it continues
+        with afterwards. Its delay cycles are ignored. When it stalls, it is executed again during each
+        step until it completes, gets replaced by another call or the state machine is restarted.
+        """
+
+        if not 0 <= opcode <= 0xFFFF:
+            raise ValueError("execute() requires a 16-bit opcode")
+
+        # An instruction from OUT EXEC or MOV EXEC that is yet to be executed gets lost
+        self._change_state_machine(number, exec_opcode=None)
+        self._change_control(number, direct_opcode=opcode)
+
     def step(self) -> BlockCycle:
         """
         Emulates a single clock cycle.
@@ -294,15 +409,17 @@ class PioBlock:
         oldest, older, previous = before.pin_history
         bypass = self._input_sync_bypass
 
+        self._next_controls = {}
+
         # Please refer to InputSynchronizer for an explanation of these delays
         self._mapped_pins = (oldest & ~bypass) | (previous & bypass)
         self._direct_pins = (older & ~bypass) | (pin_values & bypass)
 
         cycles = {
             number: self._step_state_machine(
-                number, before.state_machines[number], config.is_clocked(before.clock)
+                number, before.state_machines[number], before.controls[number]
             )
-            for number, config in self._configs.items()
+            for number in self._configs
         }
 
         output_values = before.output_values
@@ -334,6 +451,7 @@ class PioBlock:
                     number: machine.state
                     for number, machine in self._state_machines.items()
                 },
+                controls=self._next_controls,
                 pin_history=(older, previous, pin_values),
             )
         )
@@ -341,14 +459,33 @@ class PioBlock:
         return BlockCycle(before=before, after=self._state, state_machines=cycles)
 
     def _step_state_machine(
-        self, number: int, state: State, clocked: bool
+        self, number: int, state: State, control: StateMachineControl
     ) -> StateMachineCycle:
         machine = self._state_machines[number]
         machine.state = state
 
-        if not clocked:
+        self._next_controls[number] = control.advance_clock(self._state.clock)
+
+        if control.restarting:
+            self._next_controls[number] = replace(
+                self._next_controls[number], restarting=False
+            )
+
+        if control.direct_opcode is not None:
+            return self._execute_directly(number, control.direct_opcode)
+
+        if not control.enabled:
+            idle = Activity.STOPPED
+        elif not control.is_clocked(self._state.clock):
+            idle = Activity.NOT_CLOCKED
+        elif control.restarting:
+            idle = Activity.RESTARTING
+        else:
+            idle = None
+
+        if idle:
             machine.end_irq_wait()
-            return _NOT_CLOCKED
+            return _IDLE_CYCLES[idle]
 
         if (
             state.program_counter >= len(self._opcodes)
@@ -365,11 +502,11 @@ class PioBlock:
         opcode: int | None = None
         address: int | None = None
 
-        if state.delay_cycles > 0:
-            activity = Activity.DELAY
-        elif state.irq_wait_opcode is not None:
+        if state.irq_wait_opcode is not None:
             activity = Activity.IRQ_WAIT
             opcode = state.irq_wait_opcode
+        elif state.delay_cycles > 0:
+            activity = Activity.DELAY
         else:
             activity = Activity.EXECUTED
             opcode = machine.next_opcode
@@ -390,6 +527,49 @@ class PioBlock:
             activity=activity, opcode=opcode, address=address, writes=machine.writes
         )
 
+    def _execute_directly(self, number: int, opcode: int) -> StateMachineCycle:
+        machine = self._state_machines[number]
+        machine.end_irq_wait()
+        state = machine.state
+
+        machine.state = replace(
+            state, exec_opcode=opcode, delay_cycles=0, irq_wait_opcode=None
+        )
+        machine.complete_step()
+
+        # Either the instruction itself when it stalled, or the one supplied by OUT EXEC or MOV EXEC.
+        # The latter is executed during the next cycle of the system clock too.
+        self._next_controls[number] = replace(
+            self._next_controls[number], direct_opcode=machine.state.exec_opcode
+        )
+
+        # Continue afterwards with what the state machine was doing. The delay cycles of the
+        # instruction are ignored.
+        delay_cycles = state.delay_cycles
+        irq_wait_opcode = state.irq_wait_opcode
+
+        if machine.state.irq_wait_opcode is not None:
+            # There is a single waiting state, so this ends waiting for the flag of an earlier IRQ WAIT.
+            # Only the delay cycles of that one remain.
+            if irq_wait_opcode is not None:
+                delay_cycles += machine.delay_of(irq_wait_opcode)
+
+            irq_wait_opcode = opcode & 0xE0FF  # Without its delay and side-set
+
+        machine.state = replace(
+            machine.state,
+            exec_opcode=None,
+            delay_cycles=delay_cycles,
+            irq_wait_opcode=irq_wait_opcode,
+        )
+
+        return StateMachineCycle(
+            activity=Activity.STALLED if machine.stalled else Activity.EXECUTED,
+            opcode=opcode,
+            address=None,
+            writes=machine.writes,
+        )
+
     def _observe_pins(self, state: State, mapped: bool) -> State:
         return replace(
             state, pin_values=self._mapped_pins if mapped else self._direct_pins
@@ -402,6 +582,11 @@ class PioBlock:
         states = dict(self._state.state_machines)
         states[number] = replace(states[number], **changes)
         self._state = replace(self._state, state_machines=states)
+
+    def _change_control(self, number: int, **changes: Any) -> None:
+        controls = dict(self._state.controls)
+        controls[number] = replace(controls[number], **changes)
+        self._state = replace(self._state, controls=controls)
 
 
 def _synchronize(state: BlockState) -> BlockState:

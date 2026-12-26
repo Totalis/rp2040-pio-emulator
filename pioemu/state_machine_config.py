@@ -69,31 +69,6 @@ class StateMachineConfig:
             if not minimum <= getattr(self, name) <= maximum:
                 raise ValueError(f"invalid value for keyword argument: '{name}'")
 
-    def is_clocked(self, clock: int) -> bool:
-        """
-        Determines if the state machine runs during the given cycle of the system clock, with its clock
-        divider having been restarted at zero.
-
-        The divider has eight fractional bits and is rounded to the nearest value. A state machine
-        runs during the first cycle, and once more after the integer part of the divider. The
-        fractional part only adds up from then on. This was measured on the RP2040. Please refer to the
-        Clock Dividers section (3.5.5) within its datasheet for more details.
-        """
-
-        divider = round(self.clock_divider * 256)
-
-        if divider == 256 or clock == 0:
-            return True
-
-        clock -= divider >> 8
-
-        if clock < 0:
-            return False
-
-        periods = -(-clock * 256 // divider)  # Rounded up
-
-        return periods * divider // 256 == clock
-
     @property
     def transmit_fifo_depth(self) -> int:
         """Number of words that fit in the transmit FIFO, see receive_fifo_depth."""

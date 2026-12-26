@@ -76,9 +76,55 @@ Unlike `emulate()`, a `PioBlock` always emulates delay cycles separately and
 always includes the delay before changes to the GPIO pins are seen.
 
 State machines run at the frequency of the system clock, unless their settings
-have a `clock_divider`. All of the dividers start together at clock cycle zero,
-like when the state machines are enabled with `pio_enable_sm_mask_in_sync()`. A
-state machine is `NOT_CLOCKED` during the cycles that its divider skips.
+have a `clock_divider`. All of the state machines and dividers start together,
+like when they are enabled with `pio_enable_sm_mask_in_sync()`. A state machine is
+`NOT_CLOCKED` during the cycles that its divider skips.
+
+## How can state machines be stopped, restarted or given an instruction?
+
+A `PioBlock` has methods that correspond to what a program running on the
+processor can do. Call them in between steps:
+
+| Method | Function within the Pico SDK |
+|---|---|
+| `start()` and `stop()` | `pio_set_sm_mask_enabled()` |
+| `restart()` | `pio_restart_sm_mask()` |
+| `set_clock_divider()` | `pio_sm_set_clkdiv()` |
+| `restart_clock_dividers()` | `pio_clkdiv_restart_sm_mask()` |
+| `execute()` | `pio_sm_exec()` |
+| `clear_fifos()` | `pio_sm_clear_fifos()` |
+
+```python
+from pioemu import PioBlock, StateMachineConfig
+
+program = [0xE001, 0xE000]  # set pins, 1 and set pins, 0
+
+block = PioBlock(program, [StateMachineConfig(clock_divider=2)] * 2)
+block.stop(1)  # Only state machine 0 runs from now on
+block.step()
+
+block.execute(1, 0xE03F)  # set x, 31
+block.step()
+
+block.set_clock_divider(1, 4)
+block.start(1)
+block.restart_clock_dividers()  # Both of them run in sync
+block.step()
+
+print(block.state.state_machines[1].x_register)  # 31
+print(block.state.controls[1])
+```
+
+There are some details to be aware of, all of which were measured on the RP2040:
+
+- A stopped state machine remains as it is, including during a delay. Its clock
+  divider keeps running.
+- `restart()` neither starts a state machine nor changes its program counter. Use
+  `execute()` with a `JMP` instruction for the latter.
+- A new clock divider takes effect once the current period has ended.
+- `execute()` does not wait for the clock divider. The instruction takes the place
+  of whatever the state machine would have done during that cycle, which happens
+  afterwards instead. An instruction that stalls holds up the program.
 
 ## How can I see what happens during delay cycles?
 
