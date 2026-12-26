@@ -30,7 +30,7 @@ from .primitive_operations import write_pin_values
 from .shift_register import ShiftRegister
 from .state import State
 from .state_machine_config import StateMachineConfig
-from .writes import NO_WRITES, Writes
+from .writes import NO_WRITES, PinWrite, Writes
 
 
 class StateMachine:
@@ -42,6 +42,8 @@ class StateMachine:
 
     Attributes
     ----------
+    config : StateMachineConfig
+        Settings of the state machine.
     state : State
         The current state.
     stalled : bool
@@ -101,8 +103,8 @@ class StateMachine:
                 " False"
             )
 
+        self.config = config
         self._opcodes = opcodes
-        self._config = config
         self._input_source = input_source
         self._irq_source = irq_source
         self._slow_clock = slow_clock
@@ -120,6 +122,10 @@ class StateMachine:
 
         # Delay cycles that make up the current step by themselves
         self._delay_only = 0
+
+        # Outcome of applying the pin mapping to the write that is repeated because of out_sticky
+        self._sticky_write: PinWrite | None = None
+        self._sticky_writes = NO_WRITES
 
         self._input_synchronizer = (
             InputSynchronizer(self.state, input_source, input_sync_bypass)
@@ -159,7 +165,6 @@ class StateMachine:
             status_sel=config.status_sel,
             status_n=config.status_n,
             receive_fifo_depth=config.receive_fifo_depth,
-            out_enable_bit=config.out_en_sel if config.inline_out_en else None,
         )
 
     @property
@@ -172,7 +177,7 @@ class StateMachine:
         """Returns the number of delay cycles of an instruction."""
 
         _, delay_value = _extract_delay_and_side_set_from_opcode(
-            opcode, self._config.side_set_count, self._config.side_set_opt
+            opcode, self.config.side_set_count, self.config.side_set_opt
         )
 
         return delay_value
@@ -247,15 +252,15 @@ class StateMachine:
         Returns False when the instruction is not supported, in which case nothing happens.
         """
 
-        config = self._config
+        config = self.config
         current_state = self.state
         self.stalled = False
         self.writes = NO_WRITES
 
         if self._delay_only > 0:
+            current_state = self._repeat_sticky_write(current_state)
             current_state = replace(
-                _repeat_sticky_writes(current_state),
-                clock=current_state.clock + self._delay_only,
+                current_state, clock=current_state.clock + self._delay_only
             )
             self._delay_only = 0
             self._finish_step(current_state)
@@ -271,9 +276,10 @@ class StateMachine:
                     current_state, config.pull_threshold
                 )
 
-            self.writes = current_state.sticky_writes or NO_WRITES
+            current_state = self._repeat_sticky_write(current_state)
+            self.writes = self._map_sticky_write(current_state)
             current_state = replace(
-                _repeat_sticky_writes(current_state),
+                current_state,
                 clock=current_state.clock + 1,
                 delay_cycles=current_state.delay_cycles - 1,
             )
@@ -371,10 +377,21 @@ class StateMachine:
         executed = condition_met and not self.stalled and not waiting_for_irq
         pin_writes = NO_WRITES
 
-        if executed and emulation.writes_pins:
-            if emulation.pin_write_enabled is None or emulation.pin_write_enabled(
-                state_before
-            ):
+        if executed and emulation.pin_data is not None:
+            data = (
+                emulation.pin_data(state_before)
+                if config.out_sticky or config.inline_out_en
+                else 0
+            )
+
+            # The enable bit does not apply to SET. This was measured on the RP2040.
+            enabled = (
+                not config.inline_out_en
+                or emulation.uses_set_pins
+                or bool(data >> config.out_en_sel & 1)
+            )
+
+            if enabled:
                 pin_writes = _determine_pin_writes(emulation, current_state)
             else:
                 current_state = replace(
@@ -387,11 +404,18 @@ class StateMachine:
             # There is only one of these for both the pin values and the pin directions. A write that is
             # not enabled, or has no pins, replaces it too. This was measured on the RP2040.
             if config.out_sticky:
-                current_state = replace(current_state, sticky_writes=pin_writes)
+                sticky_write = PinWrite(
+                    data=data,
+                    uses_set_pins=emulation.uses_set_pins,
+                    to_directions=emulation.writes_pin_directions,
+                )
+                current_state = replace(
+                    current_state, sticky_write=sticky_write if enabled else None
+                )
 
-        elif current_state.sticky_writes:
-            pin_writes = current_state.sticky_writes
-            current_state = _repeat_sticky_writes(current_state)
+        elif current_state.sticky_write:
+            current_state = self._repeat_sticky_write(current_state)
+            pin_writes = self._map_sticky_write(current_state)
 
         # A stalled instruction repeats its side-set on each clock cycle, but IRQ WAIT does not while it
         # is waiting. This only matters when the pins are also written by another state machine, and
@@ -452,9 +476,9 @@ class StateMachine:
                         delay_cycles=current_state.delay_cycles + delay_value,
                     )
                 elif delay_value > 0:
+                    current_state = self._repeat_sticky_write(current_state)
                     current_state = replace(
-                        _repeat_sticky_writes(current_state),
-                        clock=current_state.clock + delay_value,
+                        current_state, clock=current_state.clock + delay_value
                     )
 
         current_state = replace(current_state, clock=current_state.clock + 1)
@@ -462,6 +486,72 @@ class StateMachine:
         self._finish_step(current_state)
 
         return True
+
+    def skip_step(self) -> None:
+        """
+        Makes the state machine idle for a cycle of the system clock, because it is stopped for example.
+        Any write that is repeated because of out_sticky still takes place.
+        """
+
+        self.end_irq_wait()
+        self.stalled = False
+        self.writes = NO_WRITES
+
+        if self.state.sticky_write:
+            self.state = self._repeat_sticky_write(self.state)
+            self.writes = self._map_sticky_write(self.state)
+
+    def _map_sticky_write(self, state: State) -> Writes:
+        """
+        Applies the pin mapping to the write that is repeated because of out_sticky, if any. The hardware
+        does so on each clock cycle, so that the write moves along with changes to the pin mapping.
+        """
+
+        pin_write = state.sticky_write
+
+        if pin_write is None:
+            return NO_WRITES
+
+        if pin_write is not self._sticky_write:
+            config = self.config
+            base, count = (
+                (config.set_base, config.set_count)
+                if pin_write.uses_set_pins
+                else (config.out_base, config.out_count)
+            )
+            mask = pin_mask_32(base, count)
+            values = update_bits_32(0, pin_write.data, base, count)
+
+            self._sticky_write = pin_write
+            self._sticky_writes = (
+                Writes(pin_directions_mask=mask, pin_directions=values)
+                if pin_write.to_directions
+                else Writes(pin_values_mask=mask, pin_values=values)
+            )
+
+        return self._sticky_writes
+
+    def _repeat_sticky_write(self, state: State) -> State:
+        """Writes to the pins once more, which only matters when something else has written to them."""
+
+        if state.sticky_write is None:
+            return state
+
+        if not self.config.out_sticky:  # It was turned off in the meantime
+            return replace(state, sticky_write=None)
+
+        writes = self._map_sticky_write(state)
+        values = (_written_values(state) & ~writes.pin_values_mask) | writes.pin_values
+        directions = (
+            state.pin_directions & ~writes.pin_directions_mask
+        ) | writes.pin_directions
+
+        if state.output_values is None:
+            return replace(state, pin_values=values, pin_directions=directions)
+
+        return _drive_output_pins(
+            replace(state, output_values=values, pin_directions=directions)
+        )
 
     def _determine_writes(
         self,
@@ -474,7 +564,7 @@ class StateMachine:
         pin_directions_mask = pin_writes.pin_directions_mask
 
         if side_set_applied:
-            if self._config.side_set_pindirs:
+            if self.config.side_set_pindirs:
                 pin_directions_mask |= self._side_set_pins_mask
             else:
                 pin_values_mask |= self._side_set_pins_mask
@@ -627,27 +717,6 @@ def _determine_pin_writes(emulation: Emulation, new_state: State) -> Writes:
         pin_values=_written_values(new_state) & emulation.pin_values_mask,
         pin_directions_mask=emulation.pin_directions_mask,
         pin_directions=new_state.pin_directions & emulation.pin_directions_mask,
-    )
-
-
-def _repeat_sticky_writes(state: State) -> State:
-    """Writes to the pins once more, which only matters when something else has written to them."""
-
-    writes = state.sticky_writes
-
-    if not writes:
-        return state
-
-    values = (_written_values(state) & ~writes.pin_values_mask) | writes.pin_values
-    directions = (
-        state.pin_directions & ~writes.pin_directions_mask
-    ) | writes.pin_directions
-
-    if state.output_values is None:
-        return replace(state, pin_values=values, pin_directions=directions)
-
-    return _drive_output_pins(
-        replace(state, output_values=values, pin_directions=directions)
     )
 
 

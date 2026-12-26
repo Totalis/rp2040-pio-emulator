@@ -117,6 +117,8 @@ processor can do. Call them in between steps:
 | `restart_clock_dividers()` | `pio_clkdiv_restart_sm_mask()` |
 | `execute()` | `pio_sm_exec()` |
 | `clear_fifos()` | `pio_sm_clear_fifos()` |
+| `set_opcodes()` | Writing to `pio->instr_mem` |
+| `configure()` | `pio_sm_set_config()`, `pio_sm_set_wrap()`, `pio_sm_set_out_pins()` and others |
 
 ```python
 from pioemu import PioBlock, StateMachineConfig
@@ -152,6 +154,52 @@ There are some details to be aware of, all of which were measured on the RP2040:
 - `execute()` does not wait for the clock divider. The instruction takes the place
   of whatever the state machine would have done during that cycle, which happens
   afterwards instead. An instruction that stalls holds up the program.
+
+## How can the program or the settings be changed while running?
+
+Use `set_opcodes()` to replace instructions, and `configure()` to change any of the
+settings of a state machine apart from its clock divider:
+
+```python
+from pioemu import PioBlock, StateMachineConfig
+
+program = [0xE001, 0xE000]  # set pins, 1 and set pins, 0
+
+block = PioBlock(program, [StateMachineConfig()])
+block.step()
+
+block.set_opcodes(1, 0xE003)  # The one at address 1 becomes: set pins, 3
+block.configure(0, set_base=4)
+block.step()
+
+print(f"{block.state.output_values:08b}")  # 00110001
+```
+
+Both take effect from the next step, whether the state machine is running, stalled
+or stopped:
+
+- An instruction that has stalled is replaced too. One that has completed keeps its
+  delay cycles.
+- Joining the FIFOs, or separating them, discards the contents of both.
+- A write that is repeated because of `out_sticky` moves along with the pin mapping.
+
+The program and settings are part of `block.state`, as `opcodes` and `configs`, so
+going back to an earlier state restores these as well.
+
+There are some differences with the hardware, which only matter when a register is
+written during the same cycle as an instruction that uses it:
+
+- Most settings of the output pins (`out_base`, `out_count`, `set_base`, `set_count`,
+  `side_set_base` and `side_set_pindirs`) already apply to the instruction that was
+  executed one cycle earlier, and `in_base` takes effect one cycle later.
+- A side-set that takes place while `side_set_count` changes uses the previous count
+  for its value and the new one for its pins.
+- Turning on `out_sticky` one cycle after a write to the pins also repeats that write.
+
+Beware of `hw_set_bits()`, `hw_clear_bits()` and `hw_xor_bits()` within the Pico SDK.
+Using these to change another setting in the `SHIFTCTRL` register of a state machine
+with joined FIFOs discards their contents, unlike writing the whole register. Call
+`clear_fifos()` as well to emulate that.
 
 ## How can I see what happens during delay cycles?
 

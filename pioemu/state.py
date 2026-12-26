@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Deque
 
 from .shift_register import ShiftRegister
-from .writes import Writes
+from .writes import PinWrite
 
 
 @dataclass(frozen=True)
@@ -46,4 +46,4 @@ class State:
     # Remaining delay cycles of the previous instruction. Always zero unless these are stepped through.
     delay_cycles: int = 0
     # Most recent write to the pin values or directions, which out_sticky repeats on each clock cycle
-    sticky_writes: Writes | None = None
+    sticky_write: PinWrite | None = None

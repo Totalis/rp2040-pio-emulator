@@ -50,6 +50,10 @@ class BlockState:
         the same as those of the block.
     controls : Mapping[int, StateMachineControl]
         What the processor controls for each state machine, by its number.
+    configs : Mapping[int, StateMachineConfig]
+        Settings of each state machine, by its number.
+    opcodes : Tuple[int | None, ...]
+        Contents of the instruction memory, starting from address 0. None for those without any.
     pin_history : Tuple[int, ...]
         Values that were present on the GPIO pins during the last three clock cycles, oldest first.
         State machines see the pins this late. When empty, the pins are taken to have had their
@@ -63,6 +67,8 @@ class BlockState:
     irq_flags: int = 0
     state_machines: Mapping[int, State] = field(default_factory=dict)
     controls: Mapping[int, StateMachineControl] = field(default_factory=dict)
+    configs: Mapping[int, StateMachineConfig] = field(default_factory=dict)
+    opcodes: Tuple[int | None, ...] = ()
     pin_history: Tuple[int, ...] = ()
 
     @property
@@ -170,7 +176,8 @@ class PioBlock:
             Settings of the state machines, either starting from number 0 or by their number.
         initial_state : BlockState, optional
             Initial values to use. State machines that are left out begin with an empty State at the
-            start address within their settings, or with the clock divider of these.
+            start address within their settings, or with the clock divider of these. The opcodes and
+            settings above are used instead of those that this contains.
         input_sync_bypass : int, optional
             Bit mask of the GPIO pins with bypassed input synchronizers, whose changes are seen two
             clock cycles sooner.
@@ -198,8 +205,16 @@ class PioBlock:
         if initial_state is None:
             initial_state = BlockState()
 
-        self._opcodes: List[int] = list(opcodes)
-        self._configs: Dict[int, StateMachineConfig] = dict(sorted(configs.items()))
+        # The program may get larger, so the wrap address has to be independent of its size
+        configs = {
+            number: (
+                replace(config, wrap_top=len(opcodes) - 1)
+                if config.wrap_top is None
+                else config
+            )
+            for number, config in sorted(configs.items())
+        }
+
         self._input_sync_bypass = input_sync_bypass
 
         # Pin values that are currently seen through the input mapping and by JMP PIN and WAIT GPIO
@@ -211,36 +226,38 @@ class PioBlock:
 
         states = {
             number: State(program_counter=config.start)
-            for number, config in self._configs.items()
+            for number, config in configs.items()
         }
         states.update(initial_state.state_machines)
 
-        if states.keys() != self._configs.keys():
+        if states.keys() != configs.keys():
             raise ValueError("PioBlock() initial_state has an unknown state machine")
 
         controls = {
             number: StateMachineControl(clock_divider=config.clock_divider)
-            for number, config in self._configs.items()
+            for number, config in configs.items()
         }
         controls.update(initial_state.controls)
 
-        if controls.keys() != self._configs.keys():
+        if controls.keys() != configs.keys():
             raise ValueError("PioBlock() initial_state has unknown controls")
 
+        # Contents of the instruction memory, which the state machines have a reference to
+        self._opcodes: List[int] = list(opcodes)
+
         self._state_machines = {
-            number: StateMachine(
-                self._opcodes,
-                config,
-                number=number,
-                initial_state=states[number],
-                observe_pins=self._observe_pins,
-                step_delays=True,
-            )
-            for number, config in self._configs.items()
+            number: self._create_state_machine(number, config, states[number])
+            for number, config in configs.items()
         }
 
         self._state = _synchronize(
-            replace(initial_state, state_machines=states, controls=controls)
+            replace(
+                initial_state,
+                state_machines=states,
+                controls=controls,
+                configs=configs,
+                opcodes=tuple(opcodes),
+            )
         )
 
     @property
@@ -254,11 +271,86 @@ class PioBlock:
     @state.setter
     def state(self, state: BlockState) -> None:
         if not (
-            state.state_machines.keys() == state.controls.keys() == self._configs.keys()
+            state.state_machines.keys()
+            == state.controls.keys()
+            == state.configs.keys()
+            == self._state_machines.keys()
         ):
             raise ValueError("The state is for different state machines")
 
         self._state = _synchronize(state)
+        self._apply_settings()
+
+    def set_opcodes(self, address: int, *opcodes: int) -> None:
+        """
+        Replaces the contents of the instruction memory from the given address onwards.
+
+        State machines execute these from the next step, also when they have stalled at one of the
+        addresses. An instruction that was completed keeps its delay cycles. The processor writes a
+        single opcode at a time, so use a call and a step for each of them when that matters.
+        """
+
+        if not opcodes or address < 0 or address + len(opcodes) > 32:
+            raise ValueError("set_opcodes() requires addresses between 0 and 31")
+
+        if not all(0 <= opcode <= 0xFFFF for opcode in opcodes):
+            raise ValueError("set_opcodes() requires 16-bit opcodes")
+
+        memory = list(self._state.opcodes)
+        memory += [None] * (address + len(opcodes) - len(memory))
+        memory[address : address + len(opcodes)] = opcodes
+
+        self._state = replace(self._state, opcodes=tuple(memory))
+        self._apply_settings()
+
+    def configure(self, number: int, **settings: Any) -> None:
+        """
+        Changes settings of the given state machine from the next step, even when it is running. The
+        others remain as they are. Please refer to StateMachineConfig for their names.
+
+        Joining the FIFOs, or separating them, discards the contents of both like clear_fifos(). A write
+        to the pins that is repeated because of out_sticky moves along with the pin mapping, and ends
+        when out_sticky is turned off.
+
+        Use set_clock_divider() for the clock divider. There is no start address to change, but
+        execute() can be used for jumping to another one.
+        """
+
+        for name in ("start", "clock_divider"):
+            if name in settings:
+                raise ValueError(f"configure() is unable to change '{name}'")
+
+        previous = self._state.configs[number]
+
+        try:
+            config = replace(previous, **settings)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"configure() {error}") from None
+
+        if config.wrap_top is None:
+            config = replace(config, wrap_top=len(self._state.opcodes) - 1)
+
+        # The number of side-set pins determines which bits of an instruction are its delay. That of
+        # IRQ WAIT has been determined when it was executed, even though it takes place afterwards.
+        state = self._state.state_machines[number]
+        if state.irq_wait_opcode is not None:
+            self._change_state_machine(
+                number,
+                delay_cycles=state.delay_cycles
+                + self._state_machines[number].delay_of(state.irq_wait_opcode),
+                irq_wait_opcode=_without_delay_and_side_set(state.irq_wait_opcode),
+            )
+
+        self._state = replace(
+            self._state, configs={**self._state.configs, number: config}
+        )
+        self._apply_settings()
+
+        if (config.fifo_join_tx, config.fifo_join_rx) != (
+            previous.fifo_join_tx,
+            previous.fifo_join_rx,
+        ):
+            self.clear_fifos(number)
 
     def set_inputs(self, input_values: int) -> None:
         """Applies the given values to the GPIO pins from the outside. Outputs are unaffected."""
@@ -285,7 +377,7 @@ class PioBlock:
         self._finish_clearing_fifos(number)
         state = self._state.state_machines[number]
 
-        if len(state.transmit_fifo) >= self._configs[number].transmit_fifo_depth:
+        if len(state.transmit_fifo) >= self._state.configs[number].transmit_fifo_depth:
             return False
 
         transmit_fifo = state.transmit_fifo.copy()
@@ -327,7 +419,7 @@ class PioBlock:
     def start(self, *numbers: int) -> None:
         """Makes the given state machines run their program, or all of them when there are none given."""
 
-        for number in numbers or self._configs:
+        for number in numbers or self._state_machines:
             self._change_control(number, enabled=True)
 
     def stop(self, *numbers: int) -> None:
@@ -338,7 +430,7 @@ class PioBlock:
         execute() still run.
         """
 
-        for number in numbers or self._configs:
+        for number in numbers or self._state_machines:
             self._change_control(number, enabled=False)
 
     def restart(self, *numbers: int) -> None:
@@ -356,7 +448,7 @@ class PioBlock:
         word taken from the transmit FIFO is lost. This was measured on the RP2040.
         """
 
-        for number in numbers or self._configs:
+        for number in numbers or self._state_machines:
             state = self._state.state_machines[number]
             result = self._preview_step(number)
 
@@ -371,7 +463,7 @@ class PioBlock:
                 delay_cycles=0,
                 exec_opcode=None,
                 irq_wait_opcode=None,
-                sticky_writes=None,
+                sticky_write=None,
             )
             self._change_control(number, direct_opcode=None, restarting=True)
 
@@ -392,7 +484,7 @@ class PioBlock:
         """
 
         controls = dict(self._state.controls)
-        for number in numbers or self._configs:
+        for number in numbers or self._state_machines:
             controls[number] = controls[number].restart_clock_divider(self._state.clock)
 
         self._state = replace(self._state, controls=controls)
@@ -433,7 +525,7 @@ class PioBlock:
             number: self._step_state_machine(
                 number, before.state_machines[number], before.controls[number]
             )
-            for number in self._configs
+            for number in self._state_machines
         }
 
         output_values = before.output_values
@@ -470,6 +562,8 @@ class PioBlock:
                     for number, machine in self._state_machines.items()
                 },
                 controls=self._next_controls,
+                configs=before.configs,
+                opcodes=before.opcodes,
                 pin_history=(older, previous, pin_values),
             )
         )
@@ -517,7 +611,10 @@ class PioBlock:
 
     def _is_without_instruction(self, state: State) -> bool:
         return (
-            state.program_counter >= len(self._opcodes)
+            (
+                state.program_counter >= len(self._opcodes)
+                or self._state.opcodes[state.program_counter] is None
+            )
             and state.delay_cycles == 0
             and state.exec_opcode is None
             and state.irq_wait_opcode is None
@@ -526,7 +623,7 @@ class PioBlock:
     def _step_state_machine(
         self, number: int, state: State, control: StateMachineControl
     ) -> StateMachineCycle:
-        config = self._configs[number]
+        config = self._state.configs[number]
 
         if (
             control.clearing_fifos
@@ -559,10 +656,10 @@ class PioBlock:
             idle = None
 
         if idle:
-            machine.end_irq_wait()
+            machine.skip_step()
 
-            if state.sticky_writes:
-                return replace(_IDLE_CYCLES[idle], writes=state.sticky_writes)
+            if machine.writes is not NO_WRITES:
+                return replace(_IDLE_CYCLES[idle], writes=machine.writes)
 
             return _IDLE_CYCLES[idle]
 
@@ -628,7 +725,7 @@ class PioBlock:
             if irq_wait_opcode is not None:
                 delay_cycles += machine.delay_of(irq_wait_opcode)
 
-            irq_wait_opcode = opcode & 0xE0FF  # Without its delay and side-set
+            irq_wait_opcode = _without_delay_and_side_set(opcode)
 
         machine.state = replace(
             machine.state,
@@ -643,6 +740,30 @@ class PioBlock:
             address=None,
             writes=machine.writes,
         )
+
+    def _create_state_machine(
+        self, number: int, config: StateMachineConfig, initial_state: State
+    ) -> StateMachine:
+        return StateMachine(
+            self._opcodes,
+            config,
+            number=number,
+            initial_state=initial_state,
+            observe_pins=self._observe_pins,
+            step_delays=True,
+        )
+
+    def _apply_settings(self) -> None:
+        """Provides the state machines with the instruction memory and settings of the current state."""
+
+        self._opcodes[:] = [opcode or 0 for opcode in self._state.opcodes]
+
+        for number, config in self._state.configs.items():
+            if self._state_machines[number].config is not config:
+                # Its state gets supplied at the beginning of each step
+                self._state_machines[number] = self._create_state_machine(
+                    number, config, State()
+                )
 
     def _observe_pins(self, state: State, mapped: bool) -> State:
         return replace(
@@ -698,6 +819,10 @@ def _synchronize(state: BlockState) -> BlockState:
         },
         pin_history=state.pin_history or (pin_values,) * 3,
     )
+
+
+def _without_delay_and_side_set(opcode: int) -> int:
+    return opcode & 0xE0FF
 
 
 def _without_fifo_contents(state: State) -> State:
