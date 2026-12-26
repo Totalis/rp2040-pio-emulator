@@ -11,8 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from dataclasses import replace
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .bit_operations import pin_mask_32, update_bits_32
 from .decoding.instruction_decoder import InstructionDecoder as NewInstructionDecoder
@@ -27,10 +26,14 @@ from .instruction import (
 )
 from .instruction_decoder import InstructionDecoder
 from .primitive_operations import write_pin_values
+from .replacement import replace
 from .shift_register import ShiftRegister
 from .state import State
 from .state_machine_config import StateMachineConfig
 from .writes import NO_WRITES, PinWrite, Writes
+
+# Instruction, how to emulate it, value for the side-set and number of delay cycles
+_DecodedOpcode = Tuple[Optional[Instruction], Optional[Emulation], int | None, int]
 
 
 class StateMachine:
@@ -116,6 +119,9 @@ class StateMachine:
         self._side_set_pins_mask = pin_mask_32(
             config.side_set_base, config.side_set_count
         )
+
+        # Outcome of decoding each opcode that was executed so far
+        self._decoded_opcodes: Dict[int, _DecodedOpcode] = {}
 
         # Clock cycle that the irq_source is to be invoked for next
         self._irq_flags_clock = self.state.clock
@@ -296,17 +302,7 @@ class StateMachine:
         if exec_opcode is not None:
             current_state = replace(current_state, exec_opcode=None)
 
-        side_set_value, delay_value = _extract_delay_and_side_set_from_opcode(
-            opcode, config.side_set_count, config.side_set_opt
-        )
-
-        instruction = self._new_instruction_decoder.decode(opcode)
-
-        emulation = (
-            self._old_instruction_decoder.create_emulation(instruction)
-            if instruction
-            else self._old_instruction_decoder.decode(opcode)
-        )
+        instruction, emulation, side_set_value, delay_value = self._decode(opcode)
 
         if emulation is None:
             return False
@@ -375,7 +371,7 @@ class StateMachine:
         )
 
         executed = condition_met and not self.stalled and not waiting_for_irq
-        pin_writes = NO_WRITES
+        pin_values_mask = pin_directions_mask = 0
 
         if executed and emulation.pin_data is not None:
             data = (
@@ -392,7 +388,8 @@ class StateMachine:
             )
 
             if enabled:
-                pin_writes = _determine_pin_writes(emulation, current_state)
+                pin_values_mask = emulation.pin_values_mask
+                pin_directions_mask = emulation.pin_directions_mask
             else:
                 current_state = replace(
                     current_state,
@@ -415,75 +412,76 @@ class StateMachine:
 
         elif current_state.sticky_write:
             current_state = self._repeat_sticky_write(current_state)
-            pin_writes = self._map_sticky_write(current_state)
+            sticky_writes = self._map_sticky_write(current_state)
+            pin_values_mask = sticky_writes.pin_values_mask
+            pin_directions_mask = sticky_writes.pin_directions_mask
 
         # A stalled instruction repeats its side-set on each clock cycle, but IRQ WAIT does not while it
         # is waiting. This only matters when the pins are also written by another state machine, and
         # was measured on the RP2040.
-        side_set_applied = False
-
         if (
             config.side_set_count > 0
             and side_set_value is not None
             and not waiting_for_irq
         ):
-            side_set_applied = True
-            apply_side_set = (
-                _apply_side_set_to_pin_directions
-                if config.side_set_pindirs
-                else _apply_side_set_to_pin_values
-            )
-            current_state = apply_side_set(
-                current_state,
-                config.side_set_base,
-                config.side_set_count,
-                side_set_value,
-            )
+            if config.side_set_pindirs:
+                pin_directions_mask |= self._side_set_pins_mask
+                current_state = _apply_side_set_to_pin_directions(
+                    current_state,
+                    config.side_set_base,
+                    config.side_set_count,
+                    side_set_value,
+                )
+            else:
+                pin_values_mask |= self._side_set_pins_mask
+                current_state = _apply_side_set_to_pin_values(
+                    current_state,
+                    config.side_set_base,
+                    config.side_set_count,
+                    side_set_value,
+                )
 
         current_state = _drive_output_pins(current_state)
 
-        self.writes = self._determine_writes(
+        # The side-set has already taken precedence over the instruction within the new state
+        self.writes = _determine_writes(
             emulation if executed else None,
-            pin_writes,
-            side_set_applied,
+            pin_values_mask,
+            pin_directions_mask,
             current_state,
         )
+
+        clock = current_state.clock + 1
+        changes: Dict[str, int] = {}
 
         if self.stalled:
             # Keep the supplied instruction, if any, until it completes
             if exec_opcode is not None:
-                current_state = replace(current_state, exec_opcode=exec_opcode)
+                changes["exec_opcode"] = exec_opcode
         else:
             # The program counter does not advance for supplied instructions. IRQ WAIT advances it
             # before it starts to wait.
             if exec_opcode is None and not waiting_for_irq:
-                current_state = _advance_program_counter(
+                changes["program_counter"] = _advance_program_counter(
                     emulation,
                     condition_met,
                     config.wrap_target,
                     self._wrap_top,
-                    current_state,
+                    current_state.program_counter,
                 )
 
             # This includes the delay cycles of OUT EXEC and MOV EXEC, which take place before the
             # supplied instruction gets executed. The RP2040 Datasheet states that they are ignored
             # but this was found not to be the case when measured on the hardware.
             # Those of IRQ WAIT take place once it has finished waiting.
-            if current_state.irq_wait_opcode is None:
+            if current_state.irq_wait_opcode is None and delay_value > 0:
                 if self._step_delays:
-                    current_state = replace(
-                        current_state,
-                        delay_cycles=current_state.delay_cycles + delay_value,
-                    )
-                elif delay_value > 0:
+                    changes["delay_cycles"] = current_state.delay_cycles + delay_value
+                else:
                     current_state = self._repeat_sticky_write(current_state)
-                    current_state = replace(
-                        current_state, clock=current_state.clock + delay_value
-                    )
+                    clock += delay_value
 
-        current_state = replace(current_state, clock=current_state.clock + 1)
-
-        self._finish_step(current_state)
+        self._finish_step(replace(current_state, clock=clock, **changes))
 
         return True
 
@@ -500,6 +498,30 @@ class StateMachine:
         if self.state.sticky_write:
             self.state = self._repeat_sticky_write(self.state)
             self.writes = self._map_sticky_write(self.state)
+
+    def _decode(self, opcode: int) -> _DecodedOpcode:
+        decoded_opcode = self._decoded_opcodes.get(opcode)
+
+        if decoded_opcode is None:
+            side_set_value, delay_value = _extract_delay_and_side_set_from_opcode(
+                opcode, self.config.side_set_count, self.config.side_set_opt
+            )
+
+            instruction = self._new_instruction_decoder.decode(opcode)
+
+            emulation = (
+                self._old_instruction_decoder.create_emulation(instruction)
+                if instruction
+                else self._old_instruction_decoder.decode(opcode)
+            )
+
+            decoded_opcode = (instruction, emulation, side_set_value, delay_value)
+
+            # MOV PINS, PINS remembers the pin values that it has read, so it is only used once
+            if opcode & 0xE0E7 != 0xA000:
+                self._decoded_opcodes[opcode] = decoded_opcode
+
+        return decoded_opcode
 
     def _map_sticky_write(self, state: State) -> Writes:
         """
@@ -553,32 +575,6 @@ class StateMachine:
             replace(state, output_values=values, pin_directions=directions)
         )
 
-    def _determine_writes(
-        self,
-        executed: Emulation | None,
-        pin_writes: Writes,
-        side_set_applied: bool,
-        new_state: State,
-    ) -> Writes:
-        pin_values_mask = pin_writes.pin_values_mask
-        pin_directions_mask = pin_writes.pin_directions_mask
-
-        if side_set_applied:
-            if self.config.side_set_pindirs:
-                pin_directions_mask |= self._side_set_pins_mask
-            else:
-                pin_values_mask |= self._side_set_pins_mask
-
-        # The side-set has already taken precedence over the instruction within the new state
-        return Writes(
-            pin_values_mask=pin_values_mask,
-            pin_values=_written_values(new_state) & pin_values_mask,
-            pin_directions_mask=pin_directions_mask,
-            pin_directions=new_state.pin_directions & pin_directions_mask,
-            irq_flags_set=executed.irq_flags_set if executed else 0,
-            irq_flags_cleared=executed.irq_flags_cleared if executed else 0,
-        )
-
     def _finish_step(self, new_state: State) -> None:
         if self._input_synchronizer:
             self._input_synchronizer.record(self.state.clock + 1, new_state)
@@ -601,23 +597,22 @@ def _advance_program_counter(
     condition_met: bool,
     wrap_bottom: int,
     wrap_top: int,
-    state: State,
-) -> State:
-    if state.program_counter == wrap_top:
-        new_pc = wrap_bottom
-    else:
-        # There are 32 addresses, with the last one being followed by the first
-        new_pc = (state.program_counter + 1) & 0x1F
+    program_counter: int,
+) -> int:
+    advance = emulation.program_counter_advance
 
-    match emulation.program_counter_advance:
-        case ProgramCounterAdvance.ALWAYS:
-            return replace(state, program_counter=new_pc)
-        case ProgramCounterAdvance.WHEN_CONDITION_MET if condition_met:
-            return replace(state, program_counter=new_pc)
-        case ProgramCounterAdvance.WHEN_CONDITION_NOT_MET if not condition_met:
-            return replace(state, program_counter=new_pc)
-        case _:
-            return state
+    if (
+        advance is ProgramCounterAdvance.NEVER
+        or (advance is ProgramCounterAdvance.WHEN_CONDITION_MET and not condition_met)
+        or (advance is ProgramCounterAdvance.WHEN_CONDITION_NOT_MET and condition_met)
+    ):
+        return program_counter
+
+    if program_counter == wrap_top:
+        return wrap_bottom
+
+    # There are 32 addresses, with the last one being followed by the first
+    return (program_counter + 1) & 0x1F
 
 
 def _apply_side_effects(
@@ -711,12 +706,27 @@ def _written_values(state: State) -> int:
     return state.pin_values if state.output_values is None else state.output_values
 
 
-def _determine_pin_writes(emulation: Emulation, new_state: State) -> Writes:
+def _determine_writes(
+    executed: Emulation | None,
+    pin_values_mask: int,
+    pin_directions_mask: int,
+    new_state: State,
+) -> Writes:
+    irq_flags_set = executed.irq_flags_set if executed else 0
+    irq_flags_cleared = executed.irq_flags_cleared if executed else 0
+
+    if not (
+        pin_values_mask or pin_directions_mask or irq_flags_set or irq_flags_cleared
+    ):
+        return NO_WRITES
+
     return Writes(
-        pin_values_mask=emulation.pin_values_mask,
-        pin_values=_written_values(new_state) & emulation.pin_values_mask,
-        pin_directions_mask=emulation.pin_directions_mask,
-        pin_directions=new_state.pin_directions & emulation.pin_directions_mask,
+        pin_values_mask=pin_values_mask,
+        pin_values=_written_values(new_state) & pin_values_mask,
+        pin_directions_mask=pin_directions_mask,
+        pin_directions=new_state.pin_directions & pin_directions_mask,
+        irq_flags_set=irq_flags_set,
+        irq_flags_cleared=irq_flags_cleared,
     )
 
 
@@ -729,4 +739,10 @@ def _drive_output_pins(state: State) -> State:
     masked_outputs = state.output_values & state.pin_directions
     masked_inputs = state.pin_values & ~state.pin_directions
 
-    return replace(state, pin_values=masked_outputs | masked_inputs)
+    pin_values = masked_outputs | masked_inputs
+
+    return (
+        state
+        if pin_values == state.pin_values
+        else replace(state, pin_values=pin_values)
+    )

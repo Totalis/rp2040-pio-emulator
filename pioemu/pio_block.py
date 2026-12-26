@@ -11,11 +11,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import dataclasses
 from collections import deque
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
+from .replacement import replace
 from .shift_register import ShiftRegister
 from .state import State
 from .state_machine import StateMachine
@@ -208,7 +210,7 @@ class PioBlock:
         # The program may get larger, so the wrap address has to be independent of its size
         configs = {
             number: (
-                replace(config, wrap_top=len(opcodes) - 1)
+                dataclasses.replace(config, wrap_top=len(opcodes) - 1)
                 if config.wrap_top is None
                 else config
             )
@@ -323,12 +325,12 @@ class PioBlock:
         previous = self._state.configs[number]
 
         try:
-            config = replace(previous, **settings)
+            config = dataclasses.replace(previous, **settings)
         except (TypeError, ValueError) as error:
             raise ValueError(f"configure() {error}") from None
 
         if config.wrap_top is None:
-            config = replace(config, wrap_top=len(self._state.opcodes) - 1)
+            config = dataclasses.replace(config, wrap_top=len(self._state.opcodes) - 1)
 
         # The number of side-set pins determines which bits of an instruction are its delay. That of
         # IRQ WAIT has been determined when it was executed, even though it takes place afterwards.
@@ -547,9 +549,9 @@ class PioBlock:
             irq_flags_cleared |= writes.irq_flags_cleared
 
         self._state = _synchronize(
-            BlockState(
+            replace(
+                before,
                 clock=before.clock + 1,
-                input_values=before.input_values,
                 output_values=output_values,
                 pin_directions=pin_directions,
                 irq_flags=(before.irq_flags & ~irq_flags_cleared) | irq_flags_set,
@@ -562,8 +564,6 @@ class PioBlock:
                     for number, machine in self._state_machines.items()
                 },
                 controls=self._next_controls,
-                configs=before.configs,
-                opcodes=before.opcodes,
                 pin_history=(older, previous, pin_values),
             )
         )
@@ -789,7 +789,7 @@ class PioBlock:
 
     def _change_control(self, number: int, **changes: Any) -> None:
         controls = dict(self._state.controls)
-        controls[number] = replace(controls[number], **changes)
+        controls[number] = dataclasses.replace(controls[number], **changes)
         self._state = replace(self._state, controls=controls)
 
 

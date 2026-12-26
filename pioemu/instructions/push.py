@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from collections import deque
-from dataclasses import replace
+from pioemu.replacement import replace
 from pioemu.shift_register import ShiftRegister
 from pioemu.state import State
 from pioemu.conditions import receive_fifo_full
