@@ -88,3 +88,8 @@ class Emulation:
     pin_directions_mask: int = 0
     irq_flags_set: int = 0
     irq_flags_cleared: int = 0
+
+    # Indicates if the instruction writes to the pin values or directions, even when there are no pins
+    # mapped to it, and determines whether that is enabled for the given state
+    writes_pins: bool = False
+    pin_write_enabled: Callable[[State], bool] | None = None

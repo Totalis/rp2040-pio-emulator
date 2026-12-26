@@ -32,6 +32,9 @@ class StateMachineConfig:
     in_base: int = 0
     out_base: int = 0
     out_count: int = 32
+    out_sticky: bool = False
+    inline_out_en: bool = False
+    out_en_sel: int = 0
     set_base: int = 0
     set_count: int = 5
     side_set_base: int = 0
@@ -56,6 +59,7 @@ class StateMachineConfig:
             "in_base": (0, 31),
             "out_base": (0, 31),
             "out_count": (0, 32),
+            "out_en_sel": (0, 31),
             "set_base": (0, 31),
             "set_count": (0, 5),
             "side_set_count": (0, 4 if self.side_set_opt else 5),

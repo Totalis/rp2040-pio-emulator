@@ -159,6 +159,7 @@ class StateMachine:
             status_sel=config.status_sel,
             status_n=config.status_n,
             receive_fifo_depth=config.receive_fifo_depth,
+            out_enable_bit=config.out_en_sel if config.inline_out_en else None,
         )
 
     @property
@@ -253,7 +254,8 @@ class StateMachine:
 
         if self._delay_only > 0:
             current_state = replace(
-                current_state, clock=current_state.clock + self._delay_only
+                _repeat_sticky_writes(current_state),
+                clock=current_state.clock + self._delay_only,
             )
             self._delay_only = 0
             self._finish_step(current_state)
@@ -269,8 +271,9 @@ class StateMachine:
                     current_state, config.pull_threshold
                 )
 
+            self.writes = current_state.sticky_writes or NO_WRITES
             current_state = replace(
-                current_state,
+                _repeat_sticky_writes(current_state),
                 clock=current_state.clock + 1,
                 delay_cycles=current_state.delay_cycles - 1,
             )
@@ -302,6 +305,7 @@ class StateMachine:
         if emulation is None:
             return False
 
+        state_before = current_state
         condition_met = emulation.condition(current_state)
         if condition_met:
             # Stall the state machine if it attempts to fill an empty OSR and execute 'OUT' within
@@ -364,6 +368,31 @@ class StateMachine:
             config.receive_fifo_depth,
         )
 
+        executed = condition_met and not self.stalled and not waiting_for_irq
+        pin_writes = NO_WRITES
+
+        if executed and emulation.writes_pins:
+            if emulation.pin_write_enabled is None or emulation.pin_write_enabled(
+                state_before
+            ):
+                pin_writes = _determine_pin_writes(emulation, current_state)
+            else:
+                current_state = replace(
+                    current_state,
+                    pin_values=state_before.pin_values,
+                    pin_directions=state_before.pin_directions,
+                    output_values=state_before.output_values,
+                )
+
+            # There is only one of these for both the pin values and the pin directions. A write that is
+            # not enabled, or has no pins, replaces it too. This was measured on the RP2040.
+            if config.out_sticky:
+                current_state = replace(current_state, sticky_writes=pin_writes)
+
+        elif current_state.sticky_writes:
+            pin_writes = current_state.sticky_writes
+            current_state = _repeat_sticky_writes(current_state)
+
         # A stalled instruction repeats its side-set on each clock cycle, but IRQ WAIT does not while it
         # is waiting. This only matters when the pins are also written by another state machine, and
         # was measured on the RP2040.
@@ -390,8 +419,8 @@ class StateMachine:
         current_state = _drive_output_pins(current_state)
 
         self.writes = self._determine_writes(
-            emulation,
-            condition_met and not self.stalled and not waiting_for_irq,
+            emulation if executed else None,
+            pin_writes,
             side_set_applied,
             current_state,
         )
@@ -422,9 +451,10 @@ class StateMachine:
                         current_state,
                         delay_cycles=current_state.delay_cycles + delay_value,
                     )
-                else:
+                elif delay_value > 0:
                     current_state = replace(
-                        current_state, clock=current_state.clock + delay_value
+                        _repeat_sticky_writes(current_state),
+                        clock=current_state.clock + delay_value,
                     )
 
         current_state = replace(current_state, clock=current_state.clock + 1)
@@ -435,13 +465,13 @@ class StateMachine:
 
     def _determine_writes(
         self,
-        emulation: Emulation,
-        executed: bool,
+        executed: Emulation | None,
+        pin_writes: Writes,
         side_set_applied: bool,
         new_state: State,
     ) -> Writes:
-        pin_values_mask = emulation.pin_values_mask if executed else 0
-        pin_directions_mask = emulation.pin_directions_mask if executed else 0
+        pin_values_mask = pin_writes.pin_values_mask
+        pin_directions_mask = pin_writes.pin_directions_mask
 
         if side_set_applied:
             if self._config.side_set_pindirs:
@@ -450,19 +480,13 @@ class StateMachine:
                 pin_values_mask |= self._side_set_pins_mask
 
         # The side-set has already taken precedence over the instruction within the new state
-        pin_values = (
-            new_state.pin_values
-            if new_state.output_values is None
-            else new_state.output_values
-        )
-
         return Writes(
             pin_values_mask=pin_values_mask,
-            pin_values=pin_values & pin_values_mask,
+            pin_values=_written_values(new_state) & pin_values_mask,
             pin_directions_mask=pin_directions_mask,
             pin_directions=new_state.pin_directions & pin_directions_mask,
-            irq_flags_set=emulation.irq_flags_set if executed else 0,
-            irq_flags_cleared=emulation.irq_flags_cleared if executed else 0,
+            irq_flags_set=executed.irq_flags_set if executed else 0,
+            irq_flags_cleared=executed.irq_flags_cleared if executed else 0,
         )
 
     def _finish_step(self, new_state: State) -> None:
@@ -591,6 +615,40 @@ def _apply_side_set_to_pin_values(
     state: State, pin_base: int, pin_count: int, pin_values: int
 ) -> State:
     return write_pin_values(state, pin_values, pin_base, pin_count)
+
+
+def _written_values(state: State) -> int:
+    return state.pin_values if state.output_values is None else state.output_values
+
+
+def _determine_pin_writes(emulation: Emulation, new_state: State) -> Writes:
+    return Writes(
+        pin_values_mask=emulation.pin_values_mask,
+        pin_values=_written_values(new_state) & emulation.pin_values_mask,
+        pin_directions_mask=emulation.pin_directions_mask,
+        pin_directions=new_state.pin_directions & emulation.pin_directions_mask,
+    )
+
+
+def _repeat_sticky_writes(state: State) -> State:
+    """Writes to the pins once more, which only matters when something else has written to them."""
+
+    writes = state.sticky_writes
+
+    if not writes:
+        return state
+
+    values = (_written_values(state) & ~writes.pin_values_mask) | writes.pin_values
+    directions = (
+        state.pin_directions & ~writes.pin_directions_mask
+    ) | writes.pin_directions
+
+    if state.output_values is None:
+        return replace(state, pin_values=values, pin_directions=directions)
+
+    return _drive_output_pins(
+        replace(state, output_values=values, pin_directions=directions)
+    )
 
 
 def _drive_output_pins(state: State) -> State:

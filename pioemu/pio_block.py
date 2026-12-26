@@ -346,9 +346,10 @@ class PioBlock:
         Restarts the given state machines, or all of them when there are none given.
 
         This clears the input shift register, both shift counters, the remaining delay cycles, waiting
-        because of IRQ WAIT and any instruction supplied by OUT EXEC, MOV EXEC or execute(). The
-        program counter, scratch registers and contents of the output shift register remain, and so
-        does whether the state machine is running, in which case it is idle for one cycle.
+        because of IRQ WAIT, any instruction supplied by OUT EXEC, MOV EXEC or execute() and the write
+        that is repeated because of out_sticky. The program counter, scratch registers and contents of
+        the output shift register remain, and so does whether the state machine is running, in which
+        case it is idle for one cycle.
 
         The instruction that would have been executed during that cycle still accesses the FIFOs, and
         so do auto-pull and auto-push. It has no other effect and gets executed again afterwards, so a
@@ -370,6 +371,7 @@ class PioBlock:
                 delay_cycles=0,
                 exec_opcode=None,
                 irq_wait_opcode=None,
+                sticky_writes=None,
             )
             self._change_control(number, direct_opcode=None, restarting=True)
 
@@ -558,6 +560,10 @@ class PioBlock:
 
         if idle:
             machine.end_irq_wait()
+
+            if state.sticky_writes:
+                return replace(_IDLE_CYCLES[idle], writes=state.sticky_writes)
+
             return _IDLE_CYCLES[idle]
 
         if self._is_without_instruction(state):
